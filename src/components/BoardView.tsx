@@ -46,6 +46,7 @@ import PlayerAchievementBadges from "./PlayerAchievementBadges";
 import CellParticleEffect, { CellBurst } from "./CellParticleEffect";
 import ActiveTurnIndicator from "./ActiveTurnIndicator";
 import StatsSidebar from "./StatsSidebar";
+import LapMedal, { getConfirmedLaps } from "./LapMedal";
 import { turnsLeft, pluralizeTurns, DROP_BOX_CELL_IDS } from "../game/rules";
 import { isTokenVisible } from "../game/presence";
 import { describeEffect } from "../game/cellGuide";
@@ -429,6 +430,8 @@ export default function BoardView({
   useEffect(() => {
     const video = boardVideoRef.current;
     if (!video) return;
+    video.muted = true;
+    video.defaultMuted = true;
     const hidden = typeof document !== "undefined" && document.hidden;
     if (isRolling || ecoMode || hidden) {
       video.pause();
@@ -757,6 +760,7 @@ export default function BoardView({
                               >
                                 {p.name}
                               </span>
+                              <LapMedal laps={getConfirmedLaps(p)} size="sm" />
                               <ActiveTurnIndicator
                                 player={p}
                                 gameState={gameState}
@@ -1073,19 +1077,11 @@ export default function BoardView({
           <div
             ref={boardRef}
             onClick={handleBoardClick}
-            className="board-container absolute top-0 left-0 right-0 bottom-[126px] aspect-[9/16] max-w-[calc((100vh-126px)*9/16)] mx-auto overflow-hidden select-none"
+            className="board-container absolute top-0 left-0 right-0 bottom-[58px] aspect-[9/16] max-w-[calc((100vh-58px)*9/16)] mx-auto overflow-hidden select-none"
           >
             {/* --- TOP FLOATING OVERLAY HUD --- */}
-            <div className="absolute top-0 left-0 right-0 pt-[max(6px,env(safe-area-inset-top))] px-2.5 z-40 pointer-events-none flex flex-col items-center">
-              {/* Top Cyber Banner: HCG — HAPSTORE CYBER GAME */}
-              <div className="w-full flex items-center justify-center gap-2 py-0.5 select-none pointer-events-none mb-1">
-                <div className="h-[1px] w-6 md:w-10 bg-gradient-to-r from-transparent to-[#00f0ff]" />
-                <span className="font-syne font-black italic tracking-[0.22em] text-[#00f0ff] text-[10px] md:text-xs drop-shadow-[0_0_8px_rgba(0,240,255,0.8)]">
-                  HCG — HAPSTORE CYBER GAME
-                </span>
-                <div className="h-[1px] w-6 md:w-10 bg-gradient-to-l from-transparent to-[#00f0ff]" />
-              </div>
-
+            {/* The game title is already rendered at the top of the video background (BoardHAP.mp4). */}
+            <div className="absolute top-0 left-0 right-0 pt-[max(48px,env(safe-area-inset-top))] px-2 z-40 pointer-events-none flex flex-col items-center">
               {/* Top Status Cards Row: Hero Card | Core 64 Capsule | Lap Capsule */}
               <div className="w-full flex items-center justify-between gap-1.5 pointer-events-auto select-none">
                 {/* Left: Hero Card with chamfered corner */}
@@ -1120,6 +1116,7 @@ export default function BoardView({
                       <span className="text-[9.5px] font-mono font-black text-white truncate max-w-[75px]">
                         {CLASS_LABEL[me?.characterClass || "picker"] || me?.alias || "Хром-джек"}
                       </span>
+                      <LapMedal laps={getConfirmedLaps(me)} size="xs" />
                       <span className="text-[8px] text-[#00f0ff] font-bold">˅</span>
                     </div>
                     {/* Level & XP */}
@@ -1177,8 +1174,8 @@ export default function BoardView({
               </div>
             </div>
 
-          {/* --- LEFT VERTICAL INVENTORY DOCK (AS PER OWNER SCREENSHOT) --- */}
-          <div className="absolute top-[72px] left-2 z-30 pointer-events-auto">
+          {/* --- LEFT VERTICAL INVENTORY DOCK: Sits cleanly inside the black sidebar on the left --- */}
+          <div className="absolute top-[96px] left-1 z-30 pointer-events-auto">
             <InventoryBar
               inventory={me?.inventory}
               activeItem={selectedItem}
@@ -1190,20 +1187,20 @@ export default function BoardView({
           {/* Background Map: Video with GPU acceleration or Static Image in Eco Mode */}
           {ecoMode ? (
             <img
-              src="/BoardHAP.png?v=32"
+              src="/BoardHAP.png?v=34"
               alt="Игровое поле"
               className="absolute inset-0 w-full h-full object-fill opacity-100 pointer-events-none z-0"
             />
           ) : (
             <video
               ref={boardVideoRef}
-              src="/BoardHAP.mp4?v=32"
+              src="/BoardHAP.mp4?v=34"
               autoPlay
               loop
               muted
               playsInline
-              preload="metadata"
-              poster="/BoardHAP.png?v=32"
+              preload="auto"
+              poster="/BoardHAP.png?v=34"
               disablePictureInPicture
               disableRemotePlayback
               className="absolute inset-0 w-full h-full object-fill pointer-events-none z-0 [transform:translateZ(0)]"
@@ -1215,13 +1212,8 @@ export default function BoardView({
             SEC_BOARD_A1 :: LAT: 32.39 TOP: 92.83
           </div>
 
-          {/* Authoritative path over the decorative background; never use painted cell labels. */}
-          <div className="absolute inset-x-0 top-[15%] bottom-[4%] bg-gradient-to-b from-[#071426] via-[#050d1d] to-[#071426] pointer-events-none z-[1]" />
-          <div className="absolute left-[15%] right-[5%] bottom-[4.5%] z-10 text-center font-mono text-[8px] text-cyan-200 pointer-events-none">К — контракт · Ф — фиксер · Д — дроп · Б — босс</div>
-          {[["I", 78], ["II", 62], ["III", 46], ["IV", 30]].map(([label, y]) => (
-            <div key={label} style={{ top: `${y}%` }} className="absolute left-[3%] z-10 font-mono text-[10px] text-cyan-300 pointer-events-none">{label}</div>
-          ))}
-          {(
+          {/* SVG Connection Lines */}
+          {Boolean(gameState.calibrationMode && userRole === "admin") && (
             <svg
               className="absolute inset-0 w-full h-full pointer-events-none z-10"
               viewBox="0 0 100 100"
@@ -1237,10 +1229,10 @@ export default function BoardView({
                   })
                   .join(" ")}
                 fill="none"
-                stroke="rgba(0, 240, 255, 0.75)"
-                strokeWidth="0.6"
-                strokeLinejoin="round"
-                strokeLinecap="round"
+                stroke="rgba(0, 255, 170, 0.4)"
+                strokeWidth="0.8"
+                strokeDasharray="2 2"
+                className="animate-[dash_10s_linear_infinite]"
               />
             </svg>
           )}
@@ -1405,67 +1397,34 @@ export default function BoardView({
             })}
           </div>
 
-          {/* --- BOTTOM GAME BOARD ACTION HUD PANEL (Расположен строго ПОД картой) --- */}
-          {/* 1. Active Prize Control Bonus Notice */}
-          {me?.activeBonus && (
-            <div className="absolute bottom-[130px] left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-col items-center w-full max-w-xs px-2">
-              <div className="bg-yellow-950/95 border border-yellow-500/70 rounded-xl p-2.5 text-center w-full shadow-[0_0_15px_rgba(234,179,8,0.3)] flex flex-col items-center gap-1">
-                <div className="flex items-center gap-1.5 font-syne text-[10px] text-yellow-400 font-extrabold uppercase tracking-wider">
-                  <Gift size={14} className="text-yellow-400 animate-bounce" />
-                  <span>СТАТУС: ЖДЁТ СПИСАНИЯ 🎁</span>
-                </div>
-                <div className="text-[11px] font-mono font-bold text-yellow-300 bg-black/60 px-2 py-0.5 rounded border border-yellow-500/40 truncate max-w-full">
-                  {cleanPrizeText(me.activeBonus.extra || me.activeBonus.name)}
-                </div>
-                <p className="text-[9px] font-sans text-yellow-100/80 leading-tight">
-                  Пока есть броски пачки — ходите. Новую пачку откроют после выдачи приза на кассе.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* 2. Cyber-Drop Coupons Floating Indicator */}
-          {(me?.prizeLog || [])
-            .filter((r) => !r.redeemed && typeof r.extra === "string" && r.extra.startsWith("HAP-"))
-            .slice(-1)
-            .map((r) => (
-              <div
-                key={r.extra}
-                className="absolute bottom-[130px] left-3 z-30 pointer-events-auto bg-black/85 border border-[#f5c542] rounded-lg px-2.5 py-1 text-center shadow-lg"
-              >
-                <div className="font-mono text-[8px] text-white/60 uppercase">КУПОН ДРОПА</div>
-                <div className="font-mono font-black text-[10px] text-[#f5c542] tracking-wider">
-                  {r.extra}
-                </div>
-              </div>
-            ))}
         </div>
         {/* --- END OF BOARD CONTAINER --- */}
 
-        {/* --- ACTION CTA DOCK: TURNS COUNTER & ROLL BUTTON (Centered above navigation bar) --- */}
-        <div className="absolute bottom-[56px] left-0 right-0 z-30 pointer-events-none flex flex-col items-center justify-center gap-1.5 px-4">
-          {/* Turns Counter Plaque: ВАШИ ХОДЫ / ХОД ОДОБРЕН */}
-          <div className="pointer-events-auto px-4 py-1 bg-[#050c18]/95 border border-[#00f0ff]/70 rounded-full flex items-center gap-2 shadow-[0_0_15px_rgba(0,240,255,0.4)] select-none">
-            <span className="font-mono text-[9px] md:text-[10px] font-bold text-white/90 tracking-wider">
-              {myTurnsLeft > 1
-                ? `ХОДОВ: ${myTurnsLeft}`
-                : hasApprovedTurn || isMyTurn
-                ? "ХОД ОДОБРЕН"
-                : "ВАШИ ХОДЫ:"}
-            </span>
-            {myTurnsLeft > 1 ? (
-              <span className="font-mono text-[9px] font-black text-[#00ffaa] drop-shadow-[0_0_8px_rgba(0,255,170,0.85)]">
-                ОСТАЛОСЬ {myTurnsLeft}
+        {/* --- BOTTOM ACTION ROW: DICE ON LEFT, STATUS/BONUS ON RIGHT (MATCHES SCREENSHOT) --- */}
+        <div className="absolute bottom-[58px] left-2 right-2 z-30 pointer-events-auto flex items-end gap-2 select-none">
+          {/* 1. Left: Compact Dice Card Box */}
+          <div className="w-[114px] shrink-0 bg-[#050c18]/92 border border-[#00f0ff]/60 rounded-2xl p-2 flex flex-col items-center justify-between min-h-[124px] shadow-[0_0_16px_rgba(0,240,255,0.3)] backdrop-blur-md">
+            {/* Top: Turns Counter Plaque: ВАШИ ХОДЫ / ХОД ОДОБРЕН */}
+            <div className="px-2 py-0.5 bg-[#081830]/95 border border-[#00f0ff]/70 rounded-full flex items-center justify-center gap-1 shadow-[0_0_10px_rgba(0,240,255,0.4)] w-full">
+              <span className="font-mono text-[8px] font-bold text-white/90 tracking-wider">
+                {myTurnsLeft > 1
+                  ? `ХОДОВ: ${myTurnsLeft}`
+                  : hasApprovedTurn || isMyTurn
+                  ? "ХОД ОДОБРЕН"
+                  : "ВАШИ ХОДЫ:"}
               </span>
-            ) : !hasApprovedTurn && !isMyTurn ? (
-              <span className="font-mono text-[13px] md:text-[14px] font-black text-[#facc15] drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]">
-                {myTurnsLeft}
-              </span>
-            ) : null}
-          </div>
+              {myTurnsLeft > 1 ? (
+                <span className="font-mono text-[8px] font-black text-[#00ffaa] drop-shadow-[0_0_6px_rgba(0,255,170,0.85)]">
+                  {myTurnsLeft}
+                </span>
+              ) : !hasApprovedTurn && !isMyTurn ? (
+                <span className="font-mono text-[9px] font-black text-[#facc15] drop-shadow-[0_0_6px_rgba(250,204,21,0.85)]">
+                  {myTurnsLeft}
+                </span>
+              ) : null}
+            </div>
 
-          {/* Wide Cyber CTA Button */}
-          <div className="pointer-events-auto w-full max-w-[280px]">
+            {/* Middle & Bottom: 3D Dice Button with Label inside */}
             {hasApprovedTurn || isMyTurn ? (
               <button
                 type="button"
@@ -1479,25 +1438,30 @@ export default function BoardView({
                   handleRoll();
                 }}
                 disabled={isRolling}
-                className="w-full relative group h-[44px] px-4 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-black font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(245,158,11,0.85)] hover:brightness-110 active:scale-95 transition cursor-pointer select-none rounded-xl border border-yellow-200"
-                style={{
-                  clipPath: "polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%)",
-                }}
+                className="relative group flex flex-col items-center justify-center transition-all duration-300 cursor-pointer hover:scale-105 active:scale-95 select-none w-full my-0.5"
                 title="Бросить кубик"
               >
-                <div className="relative w-7 h-7 shrink-0 flex items-center justify-center">
+                <div className="absolute inset-0 rounded-full bg-gradient-to-r from-[#ff7a18] via-[#c45c0c] to-[#ffd36a] opacity-75 blur-md animate-pulse scale-110 pointer-events-none" />
+                <div className="relative w-12 h-12 transition-all duration-300 flex items-center justify-center drop-shadow-[0_0_14px_rgba(255,122,24,0.9)] animate-pulse">
                   <img
-                    src="/Dice.png?v=16"
+                    src="/Dice.png?v=34"
                     alt="Кубик"
-                    className="w-6 h-6 object-contain drop-shadow-[0_0_6px_rgba(0,0,0,0.8)] relative z-10"
+                    className="object-contain filter drop-shadow-[0_0_10px_rgba(255,122,24,0.9)] relative z-10 w-11 h-11"
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/assets/ui/icon_loaded_dice.png";
                     }}
                   />
                 </div>
-                <span className="font-syne font-black text-sm text-black tracking-wider drop-shadow-sm">
-                  {isRolling ? "БРОСОК..." : "БРОСИТЬ КУБИК"}
-                </span>
+                <div className="mt-0.5 text-center font-syne font-black uppercase tracking-wider text-[9px] leading-tight select-none">
+                  <span className="text-[#00ffaa] drop-shadow-[0_0_6px_rgba(0,255,170,0.9)] animate-pulse">
+                    {isRolling ? "БРОСОК..." : "БРОСИТЬ КУБИК"}
+                  </span>
+                  {myTurnsLeft > 1 && !isRolling && (
+                    <span className="block text-[8px] md:text-[9px] text-[#00ffaa]/90 font-mono">
+                      ОСТАЛОСЬ {myTurnsLeft}
+                    </span>
+                  )}
+                </div>
               </button>
             ) : (
               <button
@@ -1508,38 +1472,74 @@ export default function BoardView({
                   setIsTurnRequestOpen(true);
                 }}
                 disabled={!!me?.turnRequested}
-                className={`w-full h-[44px] px-4 border font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(0,255,170,0.3)] transition active:scale-95 cursor-pointer rounded-xl ${
-                  me?.turnRequested
-                    ? "bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse"
-                    : "bg-[#050c18]/95 border-[#00ffaa] text-[#00ffaa] hover:bg-[#00ffaa]/20"
+                className={`relative group flex flex-col items-center justify-center transition-all duration-300 select-none w-full my-0.5 ${
+                  me?.turnRequested ? "cursor-default opacity-90" : "cursor-pointer hover:scale-105 active:scale-95"
                 }`}
-                style={{
-                  clipPath: "polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%)",
-                }}
                 title="Запросить ход"
               >
-                <div className="relative w-6 h-6 shrink-0 flex items-center justify-center">
+                <div className="relative w-12 h-12 transition-all duration-300 flex items-center justify-center">
                   <img
-                    src="/Dice.png?v=16"
+                    src="/Dice.png?v=34"
                     alt="Кубик"
-                    className={`w-5 h-5 object-contain ${
-                      me?.turnRequested ? "opacity-90" : "opacity-75 grayscale-[25%]"
+                    className={`object-contain filter relative z-10 w-11 h-11 ${
+                      me?.turnRequested ? "drop-shadow-[0_0_10px_rgba(245,158,11,0.6)]" : "opacity-75"
                     }`}
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/assets/ui/icon_loaded_dice.png";
                     }}
                   />
                 </div>
-                <span>
-                  {me?.turnRequested
-                    ? me?.turnsRequested && me.turnsRequested > 1
-                      ? `ЗАПРОШЕНО: ${me.turnsRequested}`
-                      : "ХОД ЗАПРОШЕН"
-                    : "ЗАПРОСИТЬ ХОД"}
-                </span>
+                <div className="mt-0.5 text-center font-mono font-black uppercase tracking-wider text-[9px] md:text-[10px] leading-tight select-none">
+                  <span className={me?.turnRequested ? "text-amber-300 animate-pulse" : "text-[#00ffaa] hover:underline"}>
+                    {me?.turnRequested
+                      ? me?.turnsRequested && me.turnsRequested > 1
+                        ? `ЗАПРОШЕНО: ${me.turnsRequested}`
+                        : "ХОД ЗАПРОШЕН"
+                      : "ЗАПРОСИТЬ ХОД"}
+                  </span>
+                  {myTurnsLeft > 0 && !me?.turnRequested && (
+                    <span className="block text-[8px] md:text-[9px] text-[#facc15] font-mono">
+                      ХОДОВ: {myTurnsLeft}
+                    </span>
+                  )}
+                </div>
               </button>
             )}
           </div>
+
+          {/* 2. Right: Active Prize Status Card (Side-by-Side as in Screenshot) */}
+          {(() => {
+            const unredeemedCoupons = (me?.prizeLog || []).filter(
+              (r) => !r.redeemed && typeof r.extra === "string" && r.extra.startsWith("HAP-")
+            );
+            const latestCoupon = unredeemedCoupons[unredeemedCoupons.length - 1];
+
+            if (!me?.activeBonus && !latestCoupon) return null;
+
+            const prizeTitle = me?.activeBonus
+              ? cleanPrizeText(me.activeBonus.extra || me.activeBonus.name)
+              : latestCoupon?.name || latestCoupon?.extra || "СКИДКА В HAPSTORE";
+
+            return (
+              <div className="flex-1 min-w-0 bg-gradient-to-b from-[#1a1104]/95 to-[#0b0701]/95 border-2 border-[#f5c542]/70 rounded-2xl p-2.5 text-center shadow-[0_0_18px_rgba(234,179,8,0.3)] backdrop-blur-md flex flex-col items-center justify-between min-h-[124px] gap-1">
+                <div className="flex items-center justify-center gap-1.5 font-syne text-[10px] text-yellow-400 font-extrabold uppercase tracking-wider">
+                  <Gift size={13} className="text-yellow-400 animate-bounce" />
+                  <span>СТАТУС: ЖДЁТ СПИСАНИЯ 🎁</span>
+                </div>
+                <div className="text-[11px] font-mono font-bold text-yellow-300 bg-black/60 px-2.5 py-0.5 rounded-lg border border-yellow-500/40 truncate max-w-full uppercase">
+                  {prizeTitle}
+                </div>
+                {latestCoupon && !me?.activeBonus && (
+                  <div className="text-[9px] font-mono text-[#f5c542] font-black tracking-wider select-all truncate max-w-full">
+                    {latestCoupon.extra}
+                  </div>
+                )}
+                <p className="text-[8.5px] font-sans text-yellow-100/80 leading-tight">
+                  Пока есть броски пачки — ходите. Новую пачку откроют после выдачи приза на кассе.
+                </p>
+              </div>
+            );
+          })()}
         </div>
 
         {/* --- BOTTOM NAVIGATION BAR (6 BUTTONS AS PER OWNER SCREENSHOT) --- */}

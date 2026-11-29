@@ -204,6 +204,36 @@ fi
 # ---------------------------------------------------------------------------
 hdr "5/7  Сборка образов (2–5 минут)"
 # ---------------------------------------------------------------------------
+# Защита от сбоев IPv6 ("network is unreachable") и сбоев Docker Hub
+if [ -w /etc/gai.conf ] || [ ! -f /etc/gai.conf ]; then
+  # Приоритет IPv4 над IPv6 устраняет сбои с dial tcp [2600:...]:443 network is unreachable
+  grep -q "^precedence ::ffff:0:0/96  100" /etc/gai.conf 2>/dev/null || echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf 2>/dev/null || true
+fi
+# Отключаем сбоящий/немаршрутизируемый IPv6 на уровне ядра
+sysctl -w net.ipv6.conf.all.disable_ipv6=1 >/dev/null 2>&1 || true
+sysctl -w net.ipv6.conf.default.disable_ipv6=1 >/dev/null 2>&1 || true
+
+# Проверка доступности базового образа и подключение зеркал при необходимости
+if ! docker pull node:22-slim >/dev/null 2>&1; then
+  warn "прямое скачивание с docker.io затруднено — подключаю зеркала Docker"
+  if [ ! -f /etc/docker/daemon.json ] || ! grep -q "registry-mirrors" /etc/docker/daemon.json 2>/dev/null; then
+    mkdir -p /etc/docker
+    cat <<'DAEMON_JSON' > /etc/docker/daemon.json
+{
+  "dns": ["8.8.8.8", "1.1.1.1"],
+  "registry-mirrors": [
+    "https://dockerhub.timeweb.cloud",
+    "https://mirror.gcr.io",
+    "https://huecker.io"
+  ]
+}
+DAEMON_JSON
+    systemctl restart docker >/dev/null 2>&1 || service docker restart >/dev/null 2>&1 || true
+    sleep 3
+    ok "зеркала Docker Hub и DNS 8.8.8.8 применены"
+  fi
+fi
+
 # --no-cache обязателен: Docker уже подсовывал старый слой.
 echo "  Идёт сборка. Ниже — живой лог Docker. Не прерывайте."
 echo "  ────────────────────────────────────────────────"

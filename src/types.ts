@@ -109,6 +109,8 @@ export interface Player {
   feverMode?: boolean;
   /** How many full board loops this player has closed. */
   lapsCompleted?: number;
+  /** How many completed loops have been officially confirmed/awarded by admin. */
+  confirmedLaps?: number;
   /** Active drop box session awaiting player's choice */
   pendingDropBox?: DropBoxSession | null;
   /** Tabletop class. Cosmetic + one combat check, never extra turns. */

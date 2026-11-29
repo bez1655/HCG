@@ -110,7 +110,30 @@ export const bot = new Telegraf(BOT_TOKEN, {
     },
   } as never,
 });
-export const asyncQueue = new TelegramAsyncQueue(bot);
+export const asyncQueue = new TelegramAsyncQueue(bot, 40, (err) => {
+  if (config.useProxy && proxyPool) {
+    void proxyPool.reportFailure(`asyncQueue network error: ${err?.message || err}`);
+  }
+});
+
+bot.catch(async (err: any, ctx) => {
+  console.error(`[HCG bot] Polling/update error in context ${ctx?.updateType}:`, err?.message || err);
+  const errMsg = String(err?.message || err);
+  if (
+    errMsg.includes("ETIMEDOUT") ||
+    errMsg.includes("ECONNRESET") ||
+    errMsg.includes("ECONNREFUSED") ||
+    errMsg.includes("socket hang up") ||
+    errMsg.includes("EHOSTUNREACH") ||
+    errMsg.includes("ENOTFOUND")
+  ) {
+    if (config.useProxy && proxyPool) {
+      console.warn("[HCG bot] Network error in polling loop, switching proxy route...");
+      await proxyPool.reportFailure(errMsg);
+    }
+  }
+});
+
 export const adminManager = new AdminManager();
 
 // User mapping storage (@username -> chatId)
@@ -497,7 +520,8 @@ const ADMIN_HELP_TEXT =
   "/all &lt;текст&gt; — написать всем игрокам\n" +
   "/update [что нового] — рассылка «обновление установлено» (только если сборка сервера = сборке бота)\n" +
   "/proxies — рабочие прокси с парсера\n" +
-  "/prizes &lt;кого&gt; — кабинет призов\n" +
+  "/prizes &lt;кого&gt; — кабинет призов игрока\n" +
+  "/redeem &lt;кого&gt; [промокод] — погасить бонус или скидочный купон игрока\n" +
   "/report — отчёт за день\n\n" +
   "<b>Контроль мультиаккаунтов и безопасность</b>\n" +
   "/multis — поиск мультиаккаунтов и совпадений по IP\n" +
@@ -679,9 +703,12 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
     }
 
     if (prizes.length > 0) {
-      lines.push("", "<b>Призы к выдаче</b>");
+      lines.push("", "<b>Призы к выдаче</b> (самые свежие)");
       for (const p of prizes.slice(0, 10)) {
         lines.push(`• ${who(p)} — ${escapeHtml(p.prize)}`);
+      }
+      if (prizes.length > 10) {
+        lines.push(`<i>...и ещё ${prizes.length - 10} призов (посмотреть все: /prizes)</i>`);
       }
     }
 
@@ -1103,14 +1130,22 @@ bot.command("update", adminManager.middleware(), async (ctx) => {
     );
   }
 
-  const whatsNew =
-    custom ||
-    "• Ошибка «Нет связи с сервером» при загруженной доске исправлена: игра теперь переподключается сама, заново заходить через бота не нужно.\n" +
-      "• Соединение устойчивее в сетях с VPN и у мобильных операторов.";
-  const text =
-    `⚡ Обновление установлено (сборка ${BUILD})\n\n` +
-    `Что нового:\n${whatsNew}\n\n` +
-    `Если игра была открыта — закройте её и откройте кнопкой «ИГРАТЬ». Хороших бросков! 🎲`;
+  const defaultBroadcastText =
+    `⚡️ ОБНОВЛЕНИЕ HCG: КИБЕР-МЕДАЛИ И НОВОЕ ПОЛЕ\n\n` +
+    `Мы обновили игру — играть стало ещё удобнее и зрелищнее:\n\n` +
+    `🏅 Медали за пройденные круги\n` +
+    `Теперь рядом с вашим игровым именем отображается статусная медаль с числом завершённых кругов (🎖️ 1, 🎖️ 2...). Достижение «Ключ Ядра» доступно в кабинете во вкладке «Награды»!\n\n` +
+    `🎬 Новое игровое поле\n` +
+    `Фон доски полностью обновлён. Кнопка кубика и инвентарь вынесены в специальную боковую зону и больше не закрывают ячейки и арт.\n\n` +
+    `📱 Удобный вход с телефона\n` +
+    `Экран входа и выбор цвета фишки теперь идеально адаптированы под мобильные экраны, а клавиатура больше не перекрывает поля ввода.\n\n` +
+    `🏆 Финал без путаницы\n` +
+    `Главным призом за закрытие круга (клетка 64) остаётся МЕГА-КРИСТАЛЛ, а порядок выдачи наград стал прозрачным и быстрым.\n\n` +
+    `Заходите в игру, бросайте кубик и забирайте свои медали Ядра! 🎲`;
+
+  const text = custom
+    ? `⚡ Обновление установлено (сборка ${BUILD})\n\nЧто нового:\n${custom}\n\nЕсли игра была открыта — закройте её и откройте кнопкой «ИГРАТЬ». Хороших бросков! 🎲`
+    : defaultBroadcastText;
 
   try {
     const res = await internalFetch("/api/admin/bot-broadcast", {
@@ -1231,8 +1266,34 @@ bot.command("history", adminManager.middleware(), async (ctx) => {
 bot.command("prizes", adminManager.middleware(), async (ctx) => {
   const target = ctx.message.text.replace(/^\/prizes(@\S+)?\s*/i, "").trim();
   if (!target) {
-    return ctx.reply("Использование: /prizes <@хендл или Псевдоним>");
+    try {
+      const res = await internalFetch("/api/admin/pending-summary");
+      if (!res.ok) return ctx.reply("❌ Не удалось получить список призов.");
+      const data = (await res.json()) as {
+        unredeemedPrizes?: Array<{ name: string; alias: string | null; prize: string; at?: number }>;
+      };
+      const list = data.unredeemedPrizes || [];
+      if (list.length === 0) {
+        return ctx.reply("🎁 <b>Невыданных призов нет</b> — всё выдано!", { parse_mode: "HTML" });
+      }
+      const who = (p: { name: string; alias: string | null }) =>
+        p.alias ? `${escapeHtml(p.alias)} (${escapeHtml(p.name)})` : escapeHtml(p.name);
+
+      const lines = [`🎁 <b>ВСЕ НЕВЫДАННЫЕ ПРИЗЫ (${list.length}):</b>`, ""];
+      for (let i = 0; i < Math.min(list.length, 30); i++) {
+        const p = list[i];
+        lines.push(`${i + 1}. <b>${who(p)}</b> — ${escapeHtml(p.prize)}`);
+      }
+      if (list.length > 30) {
+        lines.push("", `<i>...и ещё ${list.length - 30} призов.</i>`);
+      }
+      lines.push("", "Списать приз: <code>/redeem @хендл</code>");
+      return ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+    } catch (e: any) {
+      return ctx.reply(`⚠️ Ошибка: ${e.message}`);
+    }
   }
+
   try {
     const res = await internalFetch(`/api/admin/player-prizes?target=${encodeURIComponent(target)}`);
     const data = (await res.json()) as { success?: boolean; html?: string; error?: string };
@@ -1240,6 +1301,30 @@ bot.command("prizes", adminManager.middleware(), async (ctx) => {
       return ctx.reply(`❌ ${escapeHtml(data.error || "нет данных")}`, { parse_mode: "HTML" });
     }
     return ctx.reply(data.html || "Пусто", { parse_mode: "HTML" });
+  } catch (e: any) {
+    return ctx.reply(`⚠️ ${e.message}`);
+  }
+});
+
+bot.command("redeem", adminManager.middleware(), async (ctx) => {
+  const raw = ctx.message.text.replace(/^\/redeem(@\S+)?\s*/i, "").trim();
+  if (!raw) {
+    return ctx.reply("Использование: /redeem <@хендл или Псевдоним> [промокод]\nПример: /redeem @ivan или /redeem @ivan HAP-ABC123");
+  }
+  const parts = raw.split(/\s+/);
+  const target = parts[0];
+  const coupon = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
+
+  try {
+    const res = await internalFetch("/api/admin/consume-bonus", {
+      method: "POST",
+      body: JSON.stringify({ playerId: target, coupon }),
+    });
+    const data = (await res.json()) as { success?: boolean; label?: string; error?: string };
+    if (!res.ok || !data.success) {
+      return ctx.reply(`❌ ${escapeHtml(data.error || "не удалось погасить приз/купон")}`, { parse_mode: "HTML" });
+    }
+    return ctx.reply(`✅ Приз/купон «<b>${escapeHtml(data.label || "")}</b>» игрока <b>${escapeHtml(target)}</b> успешно погашен!`, { parse_mode: "HTML" });
   } catch (e: any) {
     return ctx.reply(`⚠️ ${e.message}`);
   }

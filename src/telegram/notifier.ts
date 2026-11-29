@@ -13,6 +13,7 @@ import path from "node:path";
 import { telegram as telegramConfig } from "../config/env";
 import { createLogger, errorContext } from "../utils/logger";
 import { callTelegram } from "./transport";
+import { loadTelegramAdminHandles } from "../auth/telegramAdmins";
 
 const log = createLogger("Telegram");
 
@@ -30,6 +31,15 @@ export function initTelegram(dataDir: string): void {
   }
 }
 
+function reloadUsersFile(): void {
+  if (!usersFile || !fs.existsSync(usersFile)) return;
+  try {
+    telegramUsers = JSON.parse(fs.readFileSync(usersFile, "utf-8"));
+  } catch (err) {
+    // ignore
+  }
+}
+
 /** Normalise to the "@handle" form used as the map key. */
 function normalise(username: string): string {
   const lower = username.toLowerCase();
@@ -37,13 +47,28 @@ function normalise(username: string): string {
 }
 
 export function getChatId(username: string): number | undefined {
-  const key = normalise(username);
+  if (!username) return undefined;
+  const trimmed = username.trim();
+  if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
+
+  const key = normalise(trimmed);
   if (telegramUsers[key]) return telegramUsers[key];
-  if (/^id:\d+$/.test(username)) return telegramUsers[username];
+  if (/^id:\d+$/.test(trimmed)) return telegramUsers[trimmed];
+
+  reloadUsersFile();
+  if (telegramUsers[key]) return telegramUsers[key];
+  if (/^id:\d+$/.test(trimmed)) return telegramUsers[trimmed];
+
+  const rawWithoutAt = trimmed.replace(/^@/, "").toLowerCase();
+  if (telegramUsers[rawWithoutAt]) return telegramUsers[rawWithoutAt];
+
   return undefined;
 }
 
 export function getChatIdByTelegramId(telegramId: number): number | undefined {
+  const cached = telegramUsers[`id:${telegramId}`] ?? telegramUsers[String(telegramId)];
+  if (cached) return cached;
+  reloadUsersFile();
   return telegramUsers[`id:${telegramId}`] ?? telegramUsers[String(telegramId)];
 }
 
@@ -198,15 +223,32 @@ export async function sendToUsername(
   return sendMessage(chatId ?? normalise(username), text, replyMarkup);
 }
 
-/** Notify the configured administrator. */
+/** Notify ALL administrators (from .env and admin_list.json). */
 export async function sendToAdmin(
   text: string,
   replyMarkup?: unknown
 ): Promise<SentMessage | null> {
-  const admin = telegramConfig.adminUsername?.toLowerCase();
-  if (!admin) {
+  const dataDir = usersFile ? path.dirname(usersFile) : (process.env.DATA_DIR || "./data");
+  const adminHandles = loadTelegramAdminHandles(dataDir, telegramConfig.adminUsername);
+
+  if (adminHandles.size === 0 && telegramConfig.adminUsername) {
+    adminHandles.add(telegramConfig.adminUsername.toLowerCase().startsWith("@") ? telegramConfig.adminUsername.toLowerCase() : `@${telegramConfig.adminUsername.toLowerCase()}`);
+  }
+
+  if (adminHandles.size === 0) {
     log.warn("TELEGRAM_ADMIN_USERNAME is not configured — dropping admin notification");
     return null;
   }
-  return sendToUsername(admin, text, replyMarkup);
+
+  let primaryResult: SentMessage | null = null;
+  for (const handle of adminHandles) {
+    try {
+      const res = await sendToUsername(handle, text, replyMarkup);
+      if (!primaryResult && res) primaryResult = res;
+    } catch (e) {
+      log.error(`Failed to send admin notification to ${handle}`, errorContext(e));
+    }
+  }
+
+  return primaryResult;
 }

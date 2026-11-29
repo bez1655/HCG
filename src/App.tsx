@@ -743,7 +743,7 @@ export default function App() {
       });
   };
 
-  const handleConsumeBonus = (pId: string) => {
+  const handleConsumeBonus = (pId: string, coupon?: string) => {
     const token = localStorage.getItem("hapstore_token") || "";
     void apiFetch("/api/admin/consume-bonus", {
       method: "POST",
@@ -751,7 +751,7 @@ export default function App() {
         "Content-Type": "application/json",
         Authorization: token ? `Bearer ${token}` : "",
       },
-      body: JSON.stringify({ playerId: pId, token }),
+      body: JSON.stringify({ playerId: pId, coupon, token }),
     })
       .then(async (r) => {
         const data = await r.json().catch(() => ({}));
@@ -759,13 +759,38 @@ export default function App() {
           playSound("success");
           return;
         }
-        if (socket) socket.emit("admin:consume_bonus", { playerId: pId });
-        setServerError(data.error || "Не удалось списать бонус.");
+        if (socket) socket.emit("admin:consume_bonus", { playerId: pId, coupon });
+        setServerError(data.error || "Не удалось списать бонус/погасить купон.");
         playSound("error");
       })
       .catch(() => {
-        if (socket) socket.emit("admin:consume_bonus", { playerId: pId });
+        if (socket) socket.emit("admin:consume_bonus", { playerId: pId, coupon });
         else setServerError("Нет связи с сервером — списать бонус нельзя.");
+      });
+  };
+
+  const handleConfirmLap = (pId: string, laps?: number) => {
+    const token = localStorage.getItem("hapstore_token") || "";
+    void apiFetch("/api/admin/confirm-lap", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: token ? `Bearer ${token}` : "",
+      },
+      body: JSON.stringify({ playerId: pId, laps, token }),
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (r.ok) {
+          playSound("success");
+          return;
+        }
+        setServerError(data.error || "Не удалось подтвердить круг.");
+        playSound("error");
+      })
+      .catch(() => {
+        setServerError("Ошибка сети при подтверждении круга.");
+        playSound("error");
       });
   };
 
@@ -949,6 +974,7 @@ export default function App() {
           onApprovePlayerTurn={handleApprovePlayerTurn}
           onRejectPlayerTurn={handleRejectPlayerTurn}
           onConsumeBonus={handleConsumeBonus}
+          onConfirmLap={handleConfirmLap}
           onGrantItem={handleGrantItem}
           onClose={() => {
             setScreen("board");

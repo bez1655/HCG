@@ -10,10 +10,62 @@ export interface Achievement {
   priority: number;
 }
 
+/**
+ * Calculates confirmed completed laps for a player.
+ * Checks player.confirmedLaps first, then falls back to verifying whether a grand prize
+ * (МЕГА-КРИСТАЛЛ / cell 64) has already been redeemed in store.
+ */
+export function getConfirmedLaps(
+  player?:
+    | (Pick<Player, "confirmedLaps" | "lapsCompleted" | "prizeLog"> & {
+        prizeLog?: Array<{ redeemed?: boolean; name?: string; extra?: string; cellId?: number }>;
+      })
+    | null
+): number {
+  if (!player) return 0;
+  if (typeof player.confirmedLaps === "number" && player.confirmedLaps > 0) {
+    return player.confirmedLaps;
+  }
+  // Check if player has redeemed a grand prize (cell 64 / MEGA-CRYSTAL)
+  const hasRedeemedMega = (player.prizeLog || []).some(
+    (r) => r.redeemed && (r.name?.includes("МЕГА") || r.extra?.includes("МЕГА") || r.cellId === 64)
+  );
+  if (hasRedeemedMega) {
+    return Math.max(1, player.lapsCompleted || 1);
+  }
+  return 0;
+}
+
 export function getPlayerAchievements(player: Player, gameState: GameState): Achievement[] {
   const achievements: Achievement[] = [];
 
   if (!gameState || !gameState.players) return achievements;
+
+  // 0. Core Key Achievement (Ключ Ядра)
+  const confirmedLaps = getConfirmedLaps(player);
+  if (confirmedLaps > 0) {
+    achievements.push({
+      id: "core_key",
+      name: `Ключ Ядра (${confirmedLaps})`,
+      icon: "🎖️",
+      description: `Покоритель Ядра Сети! Подтверждено пройденных кругов: ${confirmedLaps}.`,
+      badgeStyle:
+        "bg-gradient-to-r from-amber-500/35 via-yellow-400/40 to-amber-500/35 text-yellow-300 border-yellow-400/90 shadow-[0_0_12px_rgba(250,204,21,0.6)] animate-pulse",
+      avatarOverlayStyle: "border-yellow-400 text-yellow-300 bg-amber-950/80",
+      priority: -1,
+    });
+  } else if ((player.lapsCompleted || 0) > 0) {
+    achievements.push({
+      id: "core_key_pending",
+      name: "Ключ Ядра (ожидает)",
+      icon: "🗝️",
+      description: `Круг ${player.lapsCompleted} завершён! Ожидает подтверждения выдачи приза администратором.`,
+      badgeStyle:
+        "bg-yellow-500/20 text-yellow-200 border-yellow-400/60 shadow-[0_0_8px_rgba(234,179,8,0.3)]",
+      avatarOverlayStyle: "border-yellow-400/70 text-yellow-200 bg-black/80",
+      priority: -0.5,
+    });
+  }
 
   const maxCell =
     gameState.cells && gameState.cells.length > 0

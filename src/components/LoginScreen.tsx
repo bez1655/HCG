@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { playSound, bindVideoSoundtrack } from "../utils/sounds";
 import { apiFetch, IS_STANDALONE_BUILD } from "../config/api";
 
@@ -24,8 +24,15 @@ const CYBERPUNK_COLORS = [
   { name: "Синий Лазер", hex: "#2563EB" },
   { name: "Золотой Нанит", hex: "#D4A017" },
   { name: "Ультрафиолет", hex: "#9333EA" },
-  { name: "Хром", hex: "#E5E7EB" },
 ];
+
+/**
+ * Exact percentage centers of the 5 painted octagonal frames on Log.png (768x1376).
+ * Calculated from the background artwork:
+ * Frame centers X: 180px (23.44%), 285px (37.11%), 385px (50.13%), 485px (63.15%), 590px (76.82%).
+ * Frame centers Y: 1157px (84.08%).
+ */
+const TOKEN_FRAME_CENTERS_X = [23.44, 37.11, 50.13, 63.15, 76.82];
 
 export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScreenProps) {
   const [name, setName] = useState("");
@@ -34,11 +41,15 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
   const [errorMsg, setErrorMsg] = useState(notice || "");
   const [loading, setLoading] = useState(false);
   const [handleLocked, setHandleLocked] = useState(false);
-  const videoRef = React.useRef<HTMLVideoElement | null>(null);
+  const [isKeyboardShifted, setIsKeyboardShifted] = useState(false);
+  const [baseHeight, setBaseHeight] = useState<number | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A notice arriving after mount (the Telegram handshake resolves
   // asynchronously) must still reach the user.
-  React.useEffect(() => {
+  useEffect(() => {
     if (notice) setErrorMsg(notice);
   }, [notice]);
 
@@ -51,9 +62,9 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
   const bg = customIsVideo ? backgroundUrl! : "/Log.mp4?v=14";
   const isVideo = true;
 
-  React.useEffect(() => bindVideoSoundtrack(videoRef.current), [bg]);
+  useEffect(() => bindVideoSoundtrack(videoRef.current), [bg]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const tg = (window as any).Telegram?.WebApp;
     const fromTg = tg?.initDataUnsafe?.user?.username;
     if (fromTg) {
@@ -62,8 +73,54 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
     }
   }, []);
 
-  // We determine if they are logging in as admin just by checking if the name is 'admin' or if they type the admin password.
-  // The server will handle validation. For now we pass both name and password.
+  // Lock base screen height on mount so the container aspect ratio stays completely
+  // stable even when mobile keyboards resize window.innerHeight / 100dvh.
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setBaseHeight(window.innerHeight);
+    }
+  }, []);
+
+  // Listen to visualViewport resize to catch virtual keyboard appearance/dismissal
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+
+    const onViewportChange = () => {
+      if (baseHeight && vv.height < baseHeight * 0.78) {
+        setIsKeyboardShifted(true);
+      } else if (document.activeElement?.tagName !== "INPUT") {
+        setIsKeyboardShifted(false);
+      }
+    };
+
+    vv.addEventListener("resize", onViewportChange);
+    return () => vv.removeEventListener("resize", onViewportChange);
+  }, [baseHeight]);
+
+  const handleInputFocus = () => {
+    if (blurTimerRef.current) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    setIsKeyboardShifted(true);
+    if (typeof window !== "undefined") {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  const handleInputBlur = () => {
+    // Grace period so moving from login to password input does not cause jarring jump
+    blurTimerRef.current = setTimeout(() => {
+      const active = document.activeElement;
+      if (!active || (active.tagName !== "INPUT" && active.tagName !== "TEXTAREA")) {
+        setIsKeyboardShifted(false);
+        if (typeof window !== "undefined") {
+          window.scrollTo(0, 0);
+        }
+      }
+    }, 120);
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -85,9 +142,6 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
     setLoading(true);
 
     try {
-      // The role is decided server-side by comparing the login name against
-      // ADMIN_LOGIN and verifying ADMIN_PASSWORD_HASH. Nothing sent from here
-      // can grant admin rights, so no admin login name is hardcoded.
       const tg = (window as any).Telegram?.WebApp;
       const response = await apiFetch("/api/login", {
         method: "POST",
@@ -109,20 +163,66 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
         playSound("error");
       } else {
         playSound("success");
-        // Pass the signed session token upwards instead of the raw password.
         onLogin(data.name, data.role, data.color, data.token, data.id);
       }
-    } catch (err) {
+    } catch {
       setLoading(false);
       setErrorMsg("Ошибка связи с сервером");
       playSound("error");
     }
   };
 
+  const handleRequestRegistration = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setErrorMsg("Укажите ваше игровое имя для запроса!");
+      playSound("error");
+      return;
+    }
+    playSound("click");
+    try {
+      const res = await apiFetch("/api/telegram/request-registration", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: name.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok) {
+        setErrorMsg(
+          data.alreadyPending
+            ? "Заявка уже отправлена, ожидайте ответа администратора."
+            : "Заявка отправлена! Пароль придёт в этот чат с ботом."
+        );
+        playSound("success");
+      } else {
+        setErrorMsg(data.error || "Не удалось отправить заявку.");
+        playSound("error");
+      }
+    } catch {
+      setErrorMsg("Не удалось отправить запрос. Попробуйте позже.");
+      playSound("error");
+    }
+  };
+
   return (
-    <div className="h-[100dvh] w-full bg-black flex items-center justify-center font-sans overflow-hidden select-none">
-      {/* Background Container replicating the image aspect ratio (1080x1920) */}
-      <div className="relative h-full w-full max-w-[56.25vh] aspect-[9/16] bg-[#0B1426] shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 w-full h-full bg-black flex items-center justify-center font-sans overflow-hidden select-none">
+      {/*
+        Unified Card Container:
+        Replicates the exact aspect ratio of the Log background (768x1376 / ~9:16).
+        Contains BOTH the background artwork/video and ALL interactive form elements.
+        When the virtual keyboard appears, the WHOLE container shifts up together
+        in complete sync so nothing ever detaches or misaligns.
+      */}
+      <div
+        className="relative w-full max-w-[56.25vh] aspect-[9/16] bg-[#0B1426] shadow-2xl overflow-hidden transition-transform duration-300 ease-out"
+        style={{
+          height: baseHeight ? `${baseHeight}px` : "100%",
+          maxHeight: "100%",
+          transform: isKeyboardShifted ? "translateY(-27%)" : "translateY(0%)",
+          willChange: "transform",
+        }}
+      >
         {/* Background Video/Image */}
         {isVideo ? (
           <video
@@ -131,65 +231,88 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
             autoPlay
             loop
             playsInline
+            muted
             poster="/Log.png?v=14"
-            className="absolute inset-0 w-full h-full object-cover z-0"
-          ></video>
+            className="absolute inset-0 w-full h-full object-fill z-0 pointer-events-none"
+          />
         ) : (
           <img
             src={bg}
             alt="Login Background"
-            className="absolute inset-0 w-full h-full object-cover z-0"
+            className="absolute inset-0 w-full h-full object-fill z-0 pointer-events-none"
           />
         )}
 
-        {/* If the video isn't uploaded yet, we can provide a fallback visual so it's not empty */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center opacity-0 -z-10 text-gray-500 text-xs">
+        {/* Fallback note if video missing */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center opacity-0 -z-10 text-gray-500 text-xs pointer-events-none">
           Пожалуйста, загрузите Log.mp4 в папку public/
         </div>
 
+        {/* Error / Notice Overlay — positioned right above the console */}
         {errorMsg && (
-          <div className="absolute top-[38%] left-[10%] right-[10%] bg-red-950/90 border border-red-500/50 rounded-lg p-2 text-xs md:text-sm text-red-300 text-center font-mono z-50 animate-pulse shadow-[0_0_15px_rgba(255,0,85,0.4)]">
+          <div className="absolute top-[36%] left-[10%] right-[10%] bg-red-950/95 border border-red-500/70 rounded-xl p-2.5 text-xs md:text-sm text-red-200 text-center font-mono z-50 animate-pulse shadow-[0_0_20px_rgba(255,0,85,0.6)] backdrop-blur-md">
             {errorMsg}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="absolute inset-0">
-          {/* Имя Input */}
+        <form onSubmit={handleSubmit} className="absolute inset-0 z-10 pointer-events-auto">
+          {/*
+            1. Имя / Логин Input
+            Exact fit over the painted "ТВОЁ ИГРОВОЕ ИМЯ" slot on Log.png:
+            y: 914-960 (top: 66.42%, height: 3.48%), x: 220-548 (left: 28.65%, width: 42.71%)
+          */}
           <input
             type="text"
             value={name}
             readOnly={handleLocked}
+            onFocus={handleInputFocus}
+            onBlur={handleInputBlur}
             onChange={(e) => {
               if (!handleLocked) setName(e.target.value);
             }}
             placeholder="@username"
             maxLength={33}
             autoComplete="username"
-            className="absolute top-[48.3%] left-[21.5%] w-[57%] h-[4.6%] bg-transparent text-white px-4 text-sm md:text-base focus:outline-none rounded-lg font-sans placeholder-gray-500 font-medium"
-            style={{ height: "22px", width: "125px", marginLeft: "43px", marginTop: "57px" }}
+            className="absolute bg-transparent text-white px-3 text-center text-sm md:text-base font-mono font-bold tracking-wider placeholder-gray-400/40 focus:outline-none rounded-lg selection:bg-[#00f0ff]/30"
+            style={{
+              left: "28.65%",
+              top: "66.42%",
+              width: "42.71%",
+              height: "3.48%",
+            }}
           />
 
-          {/* Пароль Input */}
+          {/*
+            2. Пароль Input
+            Exact fit over the painted "ПАРОЛЬ" slot on Log.png:
+            y: 1008-1054 (top: 73.26%, height: 3.48%), x: 220-548 (left: 28.65%, width: 42.71%)
+          */}
           <input
             type="password"
             value={password}
+            onFocus={handleInputFocus}
+            onBlur={handleInputBlur}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Введите пароль"
-            className="absolute top-[57.1%] left-[21.5%] w-[57%] h-[4.6%] bg-transparent text-white px-4 text-sm md:text-base focus:outline-none rounded-lg font-sans placeholder-gray-500 font-medium"
-            style={{ marginLeft: "48px", width: "125px", height: "22px", marginTop: "33px" }}
+            placeholder="••••••••"
+            autoComplete="current-password"
+            className="absolute bg-transparent text-white px-3 text-center text-sm md:text-base font-mono font-bold tracking-wider placeholder-gray-400/40 focus:outline-none rounded-lg selection:bg-[#00f0ff]/30"
+            style={{
+              left: "28.65%",
+              top: "73.26%",
+              width: "42.71%",
+              height: "3.48%",
+            }}
           />
 
-          {/* Фишки / Colors */}
-          <div
-            className="absolute top-[66.6%] left-[18.5%] w-[63%] h-[4.6%] flex items-center justify-between"
-            style={{
-              width: "216.375px",
-              height: "28.675px",
-              marginLeft: "14px",
-              marginTop: "14px",
-            }}
-          >
-            {CYBERPUNK_COLORS.map((color) => (
+          {/*
+            3. Выбор цвета фишек
+            Exact fit inside the 5 painted octagonal frames under "ВЫБЕРИ СВОЮ ФИШКУ":
+            Frame centers Y: 84.08%, Centers X: [23.44%, 37.11%, 50.13%, 63.15%, 76.82%]
+          */}
+          {CYBERPUNK_COLORS.map((color, idx) => {
+            const isSelected = selectedColor === color.hex;
+            const leftPct = TOKEN_FRAME_CENTERS_X[idx] ?? (23.44 + idx * 13.3);
+            return (
               <button
                 key={color.hex}
                 type="button"
@@ -197,96 +320,93 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
                   playSound("click");
                   setSelectedColor(color.hex);
                 }}
-                className={`relative h-[85%] aspect-square rounded-full flex items-center justify-center transition-all duration-300 group`}
+                className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center transition-all duration-300 group cursor-pointer"
+                style={{
+                  left: `${leftPct}%`,
+                  top: "84.08%",
+                  width: "6.8%",
+                  height: "3.8%",
+                }}
                 title={color.name}
               >
-                {/* Ring when inactive */}
+                {/* Outer glowing halo ring when selected */}
                 <div
-                  className={`absolute inset-0 rounded-full border-[2.5px] transition-all duration-300 ${selectedColor === color.hex ? "opacity-0 scale-110" : "opacity-100 scale-100 group-hover:scale-105"}`}
+                  className={`absolute inset-[-5px] rounded-full transition-all duration-300 ${
+                    isSelected ? "opacity-100 scale-110" : "opacity-0 scale-75 group-hover:opacity-40"
+                  }`}
                   style={{
-                    borderColor: color.hex,
-                    boxShadow: `0 0 8px ${color.hex}, inset 0 0 5px ${color.hex}`,
+                    boxShadow: `0 0 14px ${color.hex}, inset 0 0 8px ${color.hex}`,
+                    border: `2px solid ${color.hex}`,
                   }}
-                ></div>
+                />
 
-                {/* Inner fill when selected */}
+                {/* Inner neon token disc */}
                 <div
-                  className={`absolute inset-0 rounded-full transition-all duration-300 ${selectedColor === color.hex ? "opacity-100 scale-110" : "opacity-0 scale-50 group-hover:opacity-40 group-hover:scale-75"}`}
-                  style={{ backgroundColor: color.hex, boxShadow: `0 0 15px ${color.hex}` }}
-                ></div>
+                  className={`w-full h-full rounded-full transition-all duration-300 flex items-center justify-center ${
+                    isSelected
+                      ? "scale-100 ring-1 ring-white/80"
+                      : "scale-85 opacity-60 group-hover:opacity-90"
+                  }`}
+                  style={{
+                    backgroundColor: color.hex,
+                    boxShadow: isSelected
+                      ? `0 0 16px ${color.hex}, inset 0 0 4px #ffffff`
+                      : `0 0 6px ${color.hex}`,
+                  }}
+                >
+                  {/* Subtle inner core glow */}
+                  {isSelected && (
+                    <div className="w-2 h-2 rounded-full bg-white/90 shadow-[0_0_6px_#ffffff] animate-ping opacity-75" />
+                  )}
+                </div>
               </button>
-            ))}
-          </div>
+            );
+          })}
 
-          {/* Button Submit */}
-
-          {/* Registration requests go to a Telegram administrator, so the
-              button is pointless in the standalone Android app: that build is
-              for the administrator, who is already registered. */}
-          {!IS_STANDALONE_BUILD && (
-          <button
-            type="button"
-            onClick={async (e) => {
-              e.preventDefault();
-              if (!name.trim()) {
-                setErrorMsg("Укажите ваше игровое имя для запроса!");
-                playSound("error");
-                return;
-              }
-              playSound("click");
-              try {
-                const res = await apiFetch("/api/telegram/request-registration", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ username: name.trim() }),
-                });
-                const data = await res.json().catch(() => ({}));
-
-                if (res.ok) {
-                  setErrorMsg(
-                    data.alreadyPending
-                      ? "Заявка уже отправлена, ожидайте ответа администратора."
-                      : "Заявка отправлена! Пароль придёт в этот чат с ботом."
-                  );
-                  playSound("success");
-                } else {
-                  // 409 = already a player, 429 = rate limited, 400 = bad handle.
-                  setErrorMsg(data.error || "Не удалось отправить заявку.");
-                  playSound("error");
-                }
-              } catch {
-                setErrorMsg("Не удалось отправить запрос. Попробуйте позже.");
-                playSound("error");
-              }
-            }}
-            className="absolute top-[86%] left-[19%] w-[62%] h-[6%] bg-[#0B1426]/80 text-[#D4A017] border border-[#D4A017]/30 rounded-xl flex items-center justify-center text-[9px] md:text-[10px] font-bold font-mono tracking-wider transition-all hover:bg-[#D4A017]/20 z-50 text-center leading-tight flex-col shadow-[0_0_10px_rgba(212,160,23,0.3)]"
-            style={{ width: "120px", marginLeft: "58px", marginTop: "-30px" }}
-          >
-            <span>ЗАПРОСИТЬ</span>
-            <span>РЕГИСТРАЦИЮ</span>
-          </button>
-          )}
-
+          {/*
+            4. Кнопка "ВОЙТИ"
+            Exact fit over the painted "ВОЙТИ" button frame on Log.png:
+            y: 1242-1308 (top: 90.12%, height: 4.94%), x: 242-526 (left: 31.51%, width: 36.98%)
+          */}
           <button
             type="submit"
             disabled={loading}
-            className="absolute top-[81.5%] left-[19%] w-[62%] h-[9%] bg-transparent cursor-pointer rounded-2xl flex items-center justify-center transition-all duration-300 focus:outline-none hover:bg-white/5 group"
+            className="absolute cursor-pointer rounded-xl flex items-center justify-center transition-all duration-300 focus:outline-none group active:scale-95"
             style={{
-              width: "100px",
-              height: "22px",
-              marginLeft: "68px",
-              marginTop: "-44px",
-              paddingLeft: "1px",
-              marginRight: "3px",
+              left: "31.51%",
+              top: "90.12%",
+              width: "36.98%",
+              height: "4.94%",
             }}
+            title="Войти в игру"
           >
-            {loading && (
-              <span className="absolute inset-0 flex items-center justify-center bg-[#0B1426]/80 backdrop-blur-sm text-[#D4A017] font-bold text-lg md:text-xl tracking-[0.15em] rounded-2xl">
-                ПОДКЛЮЧЕНИЕ...
+            {loading ? (
+              <span className="w-full h-full flex items-center justify-center bg-black/85 rounded-xl text-[#00f0ff] font-mono font-black text-xs md:text-sm tracking-widest animate-pulse border border-[#00f0ff]/50 shadow-[0_0_15px_rgba(0,240,255,0.7)]">
+                ВХОД...
+              </span>
+            ) : (
+              <span className="w-full h-full flex items-center justify-center text-transparent hover:bg-amber-400/10 active:bg-amber-400/20 rounded-xl transition-colors">
+                <span className="sr-only">ВОЙТИ</span>
               </span>
             )}
-            <span className="sr-only">ВОЙТИ В СЕТЬ</span>
           </button>
+
+          {/*
+            5. Кнопка "ЗАПРОСИТЬ РЕГИСТРАЦИЮ"
+            Positioned neatly right beneath the "ВОЙТИ" console button (at 95.6%)
+          */}
+          {!IS_STANDALONE_BUILD && (
+            <button
+              type="button"
+              onClick={handleRequestRegistration}
+              className="absolute left-1/2 -translate-x-1/2 bg-[#0B1426]/90 hover:bg-[#00f0ff]/20 text-[#00f0ff] hover:text-white border border-[#00f0ff]/40 rounded-lg px-3 py-1 flex items-center justify-center text-[8.5px] md:text-[9.5px] font-bold font-mono tracking-wider transition-all duration-200 z-30 shadow-[0_0_10px_rgba(0,240,255,0.25)] active:scale-95 cursor-pointer whitespace-nowrap"
+              style={{
+                top: "95.6%",
+              }}
+            >
+              <span>ЗАПРОСИТЬ РЕГИСТРАЦИЮ</span>
+            </button>
+          )}
         </form>
       </div>
     </div>

@@ -8,8 +8,9 @@
  *
  * Bump BUILD when shipping a change that must be verifiable on a server.
  */
-export const BUILD = "2026-11-24.1";
+export const BUILD = "2026-11-28.1";
 export const FEATURES = [
+  "core key achievement, lap medals, fixed duplicate end-of-lap prize, sidebar video background",
   "access & security journal, multi-account IP control, bot /multis /whois /export_ips, historical log import",
   "deploy-script update broadcast prompt with build guard",
   "bot /start /help /hero in Russian: 1 purchase = 1 turn, boss 63, shop finish 64",

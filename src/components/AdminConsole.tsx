@@ -53,7 +53,8 @@ interface AdminConsoleProps {
   /** turns: how many rolls to open at once (batch approval). */
   onApprovePlayerTurn?: (pId: string, confirmBonus?: boolean, turns?: number) => void;
   onRejectPlayerTurn?: (pId: string) => void;
-  onConsumeBonus?: (pId: string) => void;
+  onConsumeBonus?: (pId: string, coupon?: string) => void;
+  onConfirmLap?: (pId: string, laps?: number) => void;
   /** Выдать кибер-девайс (+1 Щит, +1 Кубик или +1 Магнит) игроку */
   onGrantItem?: (pId: string, item: "shield" | "loaded_dice" | "magnet") => void;
   onClose: () => void;
@@ -120,6 +121,7 @@ export default function AdminConsole({
   onApprovePlayerTurn,
   onRejectPlayerTurn,
   onConsumeBonus,
+  onConfirmLap,
   onGrantItem,
   onClose,
 }: AdminConsoleProps) {
@@ -142,6 +144,41 @@ export default function AdminConsole({
 
   // Bonus Modal State
   const [bonusConfirmPlayer, setBonusConfirmPlayer] = useState<Player | null>(null);
+
+  const getUnredeemedCoupons = (p: Player) => {
+    if (!Array.isArray(p.prizeLog)) return [];
+    return p.prizeLog.filter(
+      (r) => !r.redeemed && r.name !== "Ключ ядра" && typeof r.extra === "string" && r.extra.startsWith("HAP-")
+    );
+  };
+
+  const hasAnyUnredeemedPrize = (p: Player) => {
+    if (p.activeBonus) return true;
+    return Array.isArray(p.prizeLog) && p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра");
+  };
+
+  const getDisplayPrizeInfo = (p: Player) => {
+    if (p.activeBonus) {
+      return {
+        title: p.activeBonus.extra || p.activeBonus.name,
+        description: p.activeBonus.description,
+        promoCode: null,
+        isCoupon: false,
+      };
+    }
+    const unredeemed = (p.prizeLog || []).filter((r) => !r.redeemed && r.name !== "Ключ ядра");
+    if (unredeemed.length > 0) {
+      const latest = unredeemed[unredeemed.length - 1];
+      const isCoupon = typeof latest.extra === "string" && latest.extra.startsWith("HAP-");
+      return {
+        title: latest.name,
+        description: isCoupon ? "Промокод на скидку из кейса" : undefined,
+        promoCode: isCoupon ? latest.extra : null,
+        isCoupon,
+      };
+    }
+    return null;
+  };
 
   /*
    * Сколько ходов выдать игроку за одно одобрение (по id игрока).
@@ -805,7 +842,7 @@ export default function AdminConsole({
           {/* Prize Control Alert Banner for Pending Requests */}
           {(() => {
             const playersWithBonus = gameState.players.filter(
-              (p) => p.role === "player" && p.activeBonus
+              (p) => p.role === "player" && hasAnyUnredeemedPrize(p)
             );
             if (playersWithBonus.length === 0) return null;
 
@@ -821,12 +858,13 @@ export default function AdminConsole({
                   </span>
                 </div>
                 <p className="text-xs text-yellow-100/90 leading-relaxed font-sans">
-                  Игроки с активными бонусами могут продолжить игру и сделать новый бросок только
-                  после того, как использовали свои бонусы в Таблице Жизни (в реальной жизни) и
-                  администратор подтвердил их использование.
+                  Игроки с активными бонусами или купонами из кейсов могут продолжить игру и сделать новый бросок только
+                  после того, как использовали их в реальной жизни и администратор подтвердил их использование.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  {playersWithBonus.map((p) => (
+                  {playersWithBonus.map((p) => {
+                    const prizeInfo = getDisplayPrizeInfo(p);
+                    return (
                     <div
                       key={p.id}
                       className="bg-black/60 border border-yellow-500/40 rounded-lg p-3 flex flex-col justify-between gap-2"
@@ -835,8 +873,13 @@ export default function AdminConsole({
                         <span className="font-mono text-xs font-bold" style={{ color: p.color }}>
                           {p.name}
                         </span>
-                        <span className="text-[10px] font-mono text-yellow-400 font-bold bg-yellow-500/20 px-2 py-0.5 rounded">
-                          🎁 {p.activeBonus?.extra || p.activeBonus?.name}
+                        <span className="text-[10px] font-mono text-yellow-400 font-bold bg-yellow-500/20 px-2 py-0.5 rounded flex items-center gap-1">
+                          {prizeInfo?.isCoupon ? "🎟️" : "🎁"} {prizeInfo?.title || "Приз"}
+                          {prizeInfo?.promoCode && (
+                            <span className="text-[#f5c542] font-black font-mono ml-1 select-all">
+                              ({prizeInfo.promoCode})
+                            </span>
+                          )}
                         </span>
                       </div>
                       <div className="text-[10px] text-white/70 font-mono">
@@ -869,16 +912,16 @@ export default function AdminConsole({
                           type="button"
                           onClick={() => {
                             playSound("click");
-                            onConsumeBonus?.(p.id);
+                            onConsumeBonus?.(p.id, prizeInfo?.promoCode || undefined);
                           }}
                           className="py-1.5 px-2 bg-white/10 border border-white/20 text-yellow-300 font-mono text-[10px] rounded hover:bg-white/20 transition cursor-pointer uppercase"
-                          title="Списать бонус без вынесения одобрения"
+                          title="Списать бонус или погасить купон"
                         >
                           Списать
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
             );
@@ -1033,11 +1076,57 @@ export default function AdminConsole({
                                   [Списать бонус]
                                 </button>
                               </div>
+                            ) : getUnredeemedCoupons(p).length > 0 ? (
+                              <div className="flex flex-col gap-1.5 font-mono items-start">
+                                {getUnredeemedCoupons(p).map((c, idx) => (
+                                  <div key={idx} className="flex flex-col gap-0.5 bg-yellow-500/10 border border-yellow-500/30 p-1.5 rounded">
+                                    <span className="text-[9px] font-bold text-yellow-300 flex items-center gap-1">
+                                      🎟️ {c.name}
+                                    </span>
+                                    {c.extra && (
+                                      <span className="font-mono text-[9px] text-[#f5c542] font-black select-all tracking-wider">
+                                        {c.extra}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playSound("click");
+                                        onConsumeBonus?.(p.id, c.extra);
+                                      }}
+                                      className="text-[8px] text-amber-300 hover:underline cursor-pointer font-bold uppercase tracking-wider text-left mt-0.5"
+                                      title="Погасить купон со скидкой"
+                                    >
+                                      [Погасить промокод]
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
                             ) : (
                               <span className="text-[10px] text-[#e0e0e6]/30 font-mono">Нет</span>
                             )}
                             {(p.prizeLog?.length ?? 0) > 0 && (
                               <div className="mt-1 text-[8px] text-yellow-200/70 font-mono">Кабинет: {p.prizeLog!.length}</div>
+                            )}
+                            {((p.lapsCompleted || 0) > 0 || (p.confirmedLaps || 0) > 0) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1 font-mono">
+                                <span className="text-[8px] font-bold text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 px-1.5 py-0.5 rounded">
+                                  🎖️ Круги: {p.confirmedLaps || 0}/{p.lapsCompleted || 0}
+                                </span>
+                                {(p.lapsCompleted || 0) > (p.confirmedLaps || 0) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playSound("click");
+                                      onConfirmLap?.(p.id, p.lapsCompleted);
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-300 border border-yellow-400/50 hover:bg-yellow-500/30 text-[8px] font-bold cursor-pointer"
+                                    title="Подтвердить выдачу Ключа Ядра за пройденный круг"
+                                  >
+                                    [Выдать Ключ]
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </td>
                           {/* Inventory & Quick Grants */}
@@ -1253,12 +1342,14 @@ export default function AdminConsole({
       </div>
 
       {/* Admin Bonus Confirmation Modal */}
-      {bonusConfirmPlayer && (
+      {bonusConfirmPlayer && (() => {
+        const prizeInfo = getDisplayPrizeInfo(bonusConfirmPlayer);
+        return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-none">
           <div className="relative w-full max-w-md bg-[#151518] border-2 border-yellow-500/50 rounded-2xl p-6 shadow-[0_0_40px_rgba(234,179,8,0.25)] font-sans text-[#e0e0e6] space-y-4">
             <div className="flex items-center gap-2 border-b border-yellow-500/20 pb-3 text-yellow-400 font-syne font-bold text-sm tracking-wider uppercase">
               <Gift size={20} className="animate-bounce text-yellow-400" />
-              КОНТРОЛЬ ПРИЗОВ: НЕИСПОЛЬЗОВАННЫЙ БОНУС
+              {prizeInfo?.isCoupon ? "КОНТРОЛЬ ПРИЗОВ: КУПОН ИЗ КЕЙСА" : "КОНТРОЛЬ ПРИЗОВ: НЕИСПОЛЬЗОВАННЫЙ БОНУС"}
             </div>
 
             <p className="text-xs text-white/80 leading-relaxed font-mono">
@@ -1269,26 +1360,31 @@ export default function AdminConsole({
               >
                 {bonusConfirmPlayer.name}
               </span>{" "}
-              имеет активный бонус:
+              имеет неиспользованный приз/купон:
             </p>
 
             <div className="bg-black/60 border border-yellow-500/30 rounded-xl p-3 space-y-1 font-mono text-xs">
               <div className="text-yellow-400 font-bold uppercase text-xs flex items-center gap-1.5">
-                <span>🎁</span>
+                <span>{prizeInfo?.isCoupon ? "🎟️" : "🎁"}</span>
                 <span>
-                  {bonusConfirmPlayer.activeBonus?.extra || bonusConfirmPlayer.activeBonus?.name}
+                  {prizeInfo?.title || "Приз"}
                 </span>
               </div>
-              {bonusConfirmPlayer.activeBonus?.description && (
+              {prizeInfo?.promoCode && (
+                <div className="text-[#f5c542] font-black text-sm tracking-wider select-all">
+                  Промокод: {prizeInfo.promoCode}
+                </div>
+              )}
+              {prizeInfo?.description && (
                 <div className="text-white/60 text-[10px]">
-                  {bonusConfirmPlayer.activeBonus.description}
+                  {prizeInfo.description}
                 </div>
               )}
             </div>
 
             <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3 text-[11px] text-yellow-200/90 leading-snug font-sans">
               ⚠️ <b>Правило игры:</b> Призовые суммы и бонусы не суммируются. Игрок может продолжить
-              игру только после того, как использовал полученный бонус в реальной жизни!
+              игру только после того, как использовал полученный бонус/купон в реальной жизни!
             </div>
 
             <div className="flex items-center justify-between gap-2 bg-black/40 border border-white/10 rounded-lg px-3 py-2">
@@ -1311,7 +1407,7 @@ export default function AdminConsole({
                 }}
                 className="w-full btn py-2.5 px-3 bg-[#00ffea] text-black font-mono font-bold text-xs rounded-lg hover:bg-[#00ffea]/80 transition cursor-pointer uppercase tracking-wider shadow-[0_0_15px_rgba(0,255,170,0.3)]"
               >
-                ✅ Подтвердить бонус и выдать {turnsFor(bonusConfirmPlayer)}{" "}
+                ✅ Подтвердить и выдать {turnsFor(bonusConfirmPlayer)}{" "}
                 {pluralizeTurns(turnsFor(bonusConfirmPlayer))}
               </button>
 
@@ -1319,12 +1415,12 @@ export default function AdminConsole({
                 type="button"
                 onClick={() => {
                   playSound("click");
-                  onConsumeBonus?.(bonusConfirmPlayer.id);
+                  onConsumeBonus?.(bonusConfirmPlayer.id, prizeInfo?.promoCode || undefined);
                   setBonusConfirmPlayer(null);
                 }}
                 className="w-full btn py-2 px-3 bg-yellow-500/20 border border-yellow-500/40 text-yellow-300 font-mono text-xs rounded-lg hover:bg-yellow-500/30 transition cursor-pointer uppercase tracking-wider"
               >
-                🎁 Списать бонус (без одобрения хода)
+                {prizeInfo?.isCoupon ? "🎟️ Погасить купон (без хода)" : "🎁 Списать бонус (без хода)"}
               </button>
 
               <button
@@ -1337,7 +1433,7 @@ export default function AdminConsole({
             </div>
           </div>
         </div>
-      )}
+      );})()}
 
       {/* Footer */}
       <footer className="col-span-full border-t border-[#00ffea]/15 p-4 px-8 flex justify-between items-center font-mono text-[10px] text-[#00ffea]/40 bg-[#0B0E14] relative z-20">

@@ -416,11 +416,11 @@ function markPrizeRedeemed(player: Player, label: string): void {
   if (!player.prizeLog) return;
   const active = player.activeBonus;
   const open = [...player.prizeLog].reverse().find((r) => !r.redeemed && r.at === active?.receivedAt && r.name === active?.name && r.cellId === active?.cellId)
-    || [...player.prizeLog].reverse().find((r) => !r.redeemed && !r.extra?.startsWith("HAP-") && (r.extra === label || r.name === label));
+    || [...player.prizeLog].reverse().find((r) => !r.redeemed && (r.extra === label || r.name === label));
   if (open) {
     open.redeemed = true;
     open.redeemedAt = Date.now();
-    if (label) open.extra = open.extra || label;
+    if (label && !open.extra) open.extra = label;
   }
 }
 
@@ -439,13 +439,93 @@ function applyShopPrize(player: Player, incoming: NonNullable<Player["activeBonu
   return { previous, active, tookIncoming: !previous || replaced };
 }
 
-function consumePlayerBonus(player: Player): string | null {
-  if (!player.activeBonus) return null;
-  const used = player.activeBonus;
-  const label = used.extra || used.name;
-  markPrizeRedeemed(player, label);
-  player.activeBonus = null;
-  return label;
+function consumePlayerBonus(player: Player, couponExtra?: string): string | null {
+  // 1. Погашение конкретного купона/промокода из кейса или приза по extra/name
+  if (couponExtra && player.prizeLog) {
+    const coupon = player.prizeLog.find((r) => !r.redeemed && (r.extra === couponExtra || r.name === couponExtra));
+    if (coupon) {
+      coupon.redeemed = true;
+      coupon.redeemedAt = Date.now();
+      return `${coupon.name} (${coupon.extra || ""})`.trim();
+    }
+  }
+
+  // 2. Списание активного бонуса с клетки доски
+  if (player.activeBonus) {
+    const used = player.activeBonus;
+    const label = used.extra || used.name;
+    markPrizeRedeemed(player, label);
+    if (
+      used.name.includes("МЕГА") ||
+      used.extra?.includes("МЕГА") ||
+      used.cellId === 64 ||
+      (player.lapsCompleted || 0) > (player.confirmedLaps || 0)
+    ) {
+      player.confirmedLaps = Math.max(player.confirmedLaps || 0, player.lapsCompleted || 1);
+    }
+    player.activeBonus = null;
+    return label;
+  }
+
+  // 3. Если активного бонуса нет, но есть непогашенные купоны из кейсов в prizeLog
+  if (player.prizeLog && player.prizeLog.length > 0) {
+    const openCoupon = [...player.prizeLog].reverse().find((r) => !r.redeemed && r.name !== "Ключ ядра");
+    if (openCoupon) {
+      openCoupon.redeemed = true;
+      openCoupon.redeemedAt = Date.now();
+      return `${openCoupon.name} (${openCoupon.extra || ""})`.trim();
+    }
+  }
+
+  return null;
+}
+
+/** Возвращает все невыданные призы игрока: и активный бонус, и купоны кейсов */
+function getUnredeemedPrizesForPlayer(p: Player): Array<{ prize: string; extra?: string; isCoupon?: boolean; at?: number }> {
+  const result: Array<{ prize: string; extra?: string; isCoupon?: boolean; at?: number }> = [];
+
+  if (p.activeBonus) {
+    result.push({
+      prize: p.activeBonus.extra || p.activeBonus.name,
+      extra: p.activeBonus.extra,
+      isCoupon: false,
+      at: p.activeBonus.receivedAt || 0,
+    });
+  }
+
+  if (Array.isArray(p.prizeLog)) {
+    for (const r of p.prizeLog) {
+      if (r && !r.redeemed && r.name !== "Ключ ядра") {
+        const isCoupon = typeof r.extra === "string" && r.extra.startsWith("HAP-");
+        const isMegaCrystal = r.name.includes("МЕГА") || (r.extra && r.extra.includes("МЕГА"));
+
+        // Не дублируем, если эта же запись отражена в activeBonus
+        const isSameAsActive = p.activeBonus && (
+          (r.at === p.activeBonus.receivedAt && r.name === p.activeBonus.name) ||
+          (r.extra === (p.activeBonus.extra || p.activeBonus.name))
+        );
+        if (isSameAsActive) continue;
+
+        // Если это обычный магазинный бонус, но у игрока уже есть activeBonus —
+        // старый приз с доски был заменен (призы не суммируются)
+        if (!isCoupon && !isMegaCrystal && p.activeBonus) {
+          continue;
+        }
+
+        const display = isCoupon
+          ? `${r.name} (${r.extra})`
+          : (r.extra && r.extra !== r.name ? `${r.name} (${r.extra})` : r.name);
+        result.push({
+          prize: display,
+          extra: r.extra,
+          isCoupon,
+          at: r.at || 0,
+        });
+      }
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -577,7 +657,7 @@ function hydrateTurnJournal(): void {
  * Bump together with bot/src/version.ts when shipping something that must be
  * verifiable on a live server.
  */
-const SERVER_BUILD = "2026-11-24.1";
+const SERVER_BUILD = "2026-11-28.1";
 
 // ---------------------------------------------------------------------------
 // Persisted-state schema version.
@@ -675,11 +755,38 @@ function migrateState(raw: any): GameState {
     log.info("Migration: Applied v4 -> v5 (players carry a last-seen stamp).");
   }
 
-  // Ensure all players carry a valid inventory array
+  // Ensure all players carry a valid inventory array, clean legacy "Ключ ядра" from prizeLog,
+  // and sync confirmed completed laps with awards.
   if (Array.isArray(state.players)) {
     for (const p of state.players) {
       if (!Array.isArray(p.inventory)) {
         p.inventory = [];
+      }
+      if (Array.isArray(p.prizeLog)) {
+        for (const r of p.prizeLog) {
+          if (r && r.name === "Ключ ядра") {
+            const match = typeof r.extra === "string" ? r.extra.match(/КРУГ\s*(\d+)/i) : null;
+            const lapFromKey = match ? parseInt(match[1], 10) : 1;
+            p.lapsCompleted = Math.max(p.lapsCompleted || 0, lapFromKey);
+            if (r.redeemed || r.redeemedAt) {
+              p.confirmedLaps = Math.max(p.confirmedLaps || 0, lapFromKey);
+            }
+          }
+        }
+        // "Ключ ядра" is an achievement, not a shop prize. Remove it from prizeLog
+        // so it never duplicates shop bonuses or requests shop redemption.
+        p.prizeLog = p.prizeLog.filter((r: any) => r && r.name !== "Ключ ядра");
+      }
+      // If player already redeemed a MEGA-CRYSTAL / cell 64 prize, mark that lap confirmed
+      const hasRedeemedMega =
+        Array.isArray(p.prizeLog) &&
+        p.prizeLog.some(
+          (r: any) =>
+            r.redeemed &&
+            (r.name?.includes("МЕГА") || r.extra?.includes("МЕГА") || r.cellId === 64)
+        );
+      if (hasRedeemedMega) {
+        p.confirmedLaps = Math.max(p.confirmedLaps || 0, p.lapsCompleted || 1);
       }
     }
   }
@@ -963,11 +1070,11 @@ function closeApproval(playerId: string, outcome?: string): void {
 // превратило бы серию из десяти в десять уведомлений подряд — и Telegram
 // начал бы их резать по лимиту частоты.
 //
-// Поэтому броски копятся здесь и уходят одним сообщением, когда пачка
-// закрылась. Хранится в памяти намеренно: недоставленный отчёт о ходе,
-// который уже сыгран, ценности не имеет и переживать перезапуск не должен.
+// Поэтому броски копятся здесь и уходят сообщением, когда пачка
+// закрылась, либо по дебаунс-таймеру (5 сек), либо немедленно при призе/дропе.
 // ---------------------------------------------------------------------------
 const pendingRollReports = new Map<string, RollRecord[]>();
+const rollReportDebounceTimers = new Map<string, NodeJS.Timeout>();
 
 /** Запомнить бросок до конца пачки. */
 function recordRoll(playerId: string, record: RollRecord): void {
@@ -979,17 +1086,35 @@ function recordRoll(playerId: string, record: RollRecord): void {
 /**
  * Отправить накопленный отчёт и очистить буфер.
  *
- * @param force Отправить, даже если у игрока остались ходы. Нужно, когда
- *   пачку закрыли снаружи — например, администратор отозвал остаток.
+ * @param force Отправить, даже если у игрока остались ходы.
  */
 function flushRollReport(player: Player, force = false): void {
   const rolls = pendingRollReports.get(player.id);
   if (!rolls || rolls.length === 0) return;
 
   const remaining = turnsLeftFor(player);
-  // Пока в пачке есть ходы, отчёт ждёт: админу нужна одна сводка, а не
-  // поток из десяти сообщений.
-  if (remaining > 0 && !force) return;
+
+  const existingTimer = rollReportDebounceTimers.get(player.id);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    rollReportDebounceTimers.delete(player.id);
+  }
+
+  // Если выпал приз, кейс-дроп или финиш — отправляем немедленно, не задерживая админа!
+  const hasPrizeOrDrop =
+    rolls.some((r) => r.awardedBonus || r.isDropBox || r.finished) || !!player.pendingDropBox;
+
+  if (remaining > 0 && !force && !hasPrizeOrDrop) {
+    // Дебаунс 5 секунд: если игрок прервал серию или закрыл браузер,
+    // отчёт уйдёт через 5 секунд и не зависнет в памяти на часы!
+    const timer = setTimeout(() => {
+      rollReportDebounceTimers.delete(player.id);
+      const freshPlayer = gameState.players.find((p) => p.id === player.id) || player;
+      flushRollReport(freshPlayer, true);
+    }, 5000);
+    rollReportDebounceTimers.set(player.id, timer);
+    return;
+  }
 
   pendingRollReports.delete(player.id);
 
@@ -1004,6 +1129,7 @@ function flushRollReport(player: Player, force = false): void {
     playerName: player.name && player.name !== alias ? `${alias} (${player.name})` : alias,
     rolls,
     turnsRemaining: remaining,
+    hasPendingDropBox: !!player.pendingDropBox,
   });
   if (text) {
     void sendTelegramMessageToAdmin(text);
@@ -1588,12 +1714,6 @@ async function start() {
     });
   }
 
-  // Old coordinates were calibrated to painted artwork with inconsistent cells.
-  // Reset geometry once, preserving player cell IDs, turns and prizes.
-  if (picked.state?.boardLayoutVersion !== 2) {
-    cellCalibrationMap = Object.fromEntries(generateDefaultCells().map((c) => [c.id, { x: c.x, y: c.y }]));
-  }
-  gameState.boardLayoutVersion = 2;
   // Populate cellCalibrationMap from loaded cells if not already set
   if (gameState && gameState.cells) {
     gameState.cells.forEach((c) => {
@@ -2323,25 +2443,49 @@ async function start() {
 
     const turnRequests = players
       .filter((p) => p.turnRequested)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        alias: p.alias ?? null,
-        cell: p.cell,
-        requested: Math.max(1, p.turnsRequested ?? 1),
-        // Неиспользованный приз блокирует одобрение — админу это видно сразу.
-        blockingBonus: p.activeBonus ? p.activeBonus.extra || p.activeBonus.name : null,
-      }));
+      .map((p) => {
+        const unredeemed = getUnredeemedPrizesForPlayer(p);
+        const blockingBonus = unredeemed.length > 0 ? unredeemed[0].prize : null;
+        return {
+          id: p.id,
+          name: p.name,
+          alias: p.alias ?? null,
+          cell: p.cell,
+          requested: Math.max(1, p.turnsRequested ?? 1),
+          // Неиспользованный приз или купон блокирует одобрение — админу это видно сразу.
+          blockingBonus,
+        };
+      });
 
-    const unredeemedPrizes = players
-      .filter((p) => p.activeBonus)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        alias: p.alias ?? null,
-        prize: p.activeBonus!.extra || p.activeBonus!.name,
-        cell: p.cell,
-      }));
+    const unredeemedPrizes: Array<{
+      id: string;
+      name: string;
+      alias: string | null;
+      prize: string;
+      cell: number;
+      isCoupon?: boolean;
+      promoCode?: string;
+      at?: number;
+    }> = [];
+
+    for (const p of players) {
+      const items = getUnredeemedPrizesForPlayer(p);
+      for (const item of items) {
+        unredeemedPrizes.push({
+          id: p.id,
+          name: p.name,
+          alias: p.alias ?? null,
+          prize: item.prize,
+          cell: p.cell,
+          isCoupon: item.isCoupon,
+          promoCode: item.extra,
+          at: item.at || 0,
+        });
+      }
+    }
+
+    // Свежие призы — в самом начале списка (по убыванию времени получения)
+    unredeemedPrizes.sort((a, b) => (b.at || 0) - (a.at || 0));
 
     const approvedTurns = players
       .filter((p) => turnsLeftFor(p) > 0)
@@ -2969,24 +3113,74 @@ async function start() {
       (req.body && req.body.token) ||
       "";
     if (!isAdminHttpRequest(req, token)) {
-      return res.status(403).json({ error: "Списать бонус может только администратор." });
+      return res.status(403).json({ error: "Списать бонус или погасить купон может только администратор." });
     }
-    const needle = String((req.body && (req.body.playerId || req.body.pId)) || "");
+    const needle = String((req.body && (req.body.playerId || req.body.pId || req.body.target)) || "");
+    const coupon = typeof req.body?.coupon === "string" ? req.body.coupon : undefined;
     const player = gameState.players.find(
       (p) => p.id === needle || p.name === needle || p.alias === needle
     );
     if (!player) return res.status(404).json({ error: "Игрок не найден." });
-    const label = consumePlayerBonus(player);
-    if (!label) return res.status(400).json({ error: "Нет активного бонуса." });
+    const label = consumePlayerBonus(player, coupon);
+    if (!label) return res.status(400).json({ error: "Нет активного бонуса или непогашенного купона." });
     addLog({
       id: "bonus_consume_" + Date.now(),
-      message: `✅ Администратор списал бонус "${label}" игрока ${shownName(player)}.`,
+      message: `✅ Администратор списал/погасил «${label}» игрока ${shownName(player)}.`,
       timestamp: new Date().toLocaleTimeString(),
       type: "admin",
     });
     saveState();
     broadcastState();
     return res.json({ success: true, playerId: player.id, label });
+  });
+
+  app.post("/api/admin/confirm-lap", (req, res) => {
+    const token =
+      (typeof req.headers.authorization === "string"
+        ? req.headers.authorization.replace(/^Bearer\s+/i, "")
+        : "") ||
+      (req.body && req.body.token) ||
+      "";
+    if (!isAdminHttpRequest(req, token)) {
+      return res.status(403).json({ error: "Подтвердить прохождение круга может только администратор." });
+    }
+    const needle = String((req.body && (req.body.playerId || req.body.pId || req.body.id)) || "");
+    const player = gameState.players.find(
+      (p) => p.id === needle || p.name === needle || p.alias === needle
+    );
+    if (!player) return res.status(404).json({ error: "Игрок не найден." });
+
+    const reqLaps = typeof req.body.laps === "number" ? req.body.laps : 0;
+    const targetLaps =
+      reqLaps > 0
+        ? reqLaps
+        : Math.max(player.lapsCompleted || 1, (player.confirmedLaps || 0) + 1);
+
+    player.confirmedLaps = targetLaps;
+    if ((player.lapsCompleted || 0) < targetLaps) {
+      player.lapsCompleted = targetLaps;
+    }
+
+    addLog({
+      id: "lap_confirm_" + Date.now(),
+      message: `🎖️ Администратор подтвердил Ключ Ядра (круг ${targetLaps}) для ${shownName(player)}. Медаль активирована.`,
+      timestamp: new Date().toLocaleTimeString(),
+      type: "admin",
+    });
+
+    const targetSocket = playerSockets.get(player.id);
+    if (targetSocket) {
+      targetSocket.emit("toast:achievement", {
+        title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
+        message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
+        icon: "🎖️",
+        type: "lap",
+      });
+    }
+
+    saveState();
+    broadcastState();
+    return res.json({ success: true, playerId: player.id, confirmedLaps: player.confirmedLaps });
   });
 
   app.post("/api/admin/set-player-cell", (req, res) => {
@@ -3041,22 +3235,26 @@ async function start() {
     if (!target) return res.status(400).json({ error: "укажите игрока" });
     const player = findPlayerByTarget(gameState.players, target);
     if (!player) return res.status(404).json({ error: `Игрок «${target}» не найден.` });
-    const log = player.prizeLog || [];
+    const log = (player.prizeLog || []).filter((r) => r.name !== "Ключ ядра");
     const lines = log.length
       ? log
           .slice()
           .reverse()
           .map((r) => {
             const when = new Date(r.at).toLocaleString("ru-RU");
-            const st = r.redeemed ? "выдан" : "ждёт выдачи";
-            return `• ${escapeHtml(r.extra || r.name)} — ${st} (${escapeHtml(when)})`;
+            const st = r.redeemed ? "выдан/погашен" : "ждёт выдачи";
+            const isCoupon = typeof r.extra === "string" && r.extra.startsWith("HAP-");
+            const prizeDisplay = isCoupon
+              ? `${escapeHtml(r.name)} [<code>${escapeHtml(r.extra)}</code>]`
+              : escapeHtml(r.extra && r.extra !== r.name ? `${r.name} (${r.extra})` : r.name);
+            return `• ${prizeDisplay} — <b>${st}</b> (${escapeHtml(when)})`;
           })
           .join("\n")
       : "Пока пусто.";
     const html =
       `🎁 <b>Кабинет призов</b> ${escapeHtml(shownName(player))}\n` +
       (player.activeBonus
-        ? `\n⏳ Сейчас: <b>${escapeHtml(player.activeBonus.extra || player.activeBonus.name)}</b>`
+        ? `\n⏳ Сейчас активен бонус: <b>${escapeHtml(player.activeBonus.extra || player.activeBonus.name)}</b>`
         : "") +
       `\n\n${lines}`;
     void parsed;
@@ -3072,12 +3270,12 @@ async function start() {
       online: players.filter((p) => p.isOnline).length,
       awaitingTurn: players.filter((p) => p.turnRequested).length,
       approvedTurns: players.reduce((s, p) => s + turnsLeftFor(p), 0),
-      unredeemedPrizes: players
-        .filter((p) => p.activeBonus)
-        .map((p) => ({
+      unredeemedPrizes: players.flatMap((p) =>
+        getUnredeemedPrizesForPlayer(p).map((item) => ({
           name: shownName(p),
-          prize: p.activeBonus!.extra || p.activeBonus!.name,
-        })),
+          prize: item.prize,
+        }))
+      ),
       idleHidden: players.filter((p) => !isTokenVisible(p, hide, now)).length,
     });
     return res.json({ success: true, html });
@@ -3723,6 +3921,7 @@ async function start() {
         destinationCell: gameState.cells.find((c) => c.id === outcome.finalCell),
         extraRoll,
         awardedBonus: null,
+        isDropBox: outcome.isDropBox || isDropBoxCell(outcome.landedCell) || isDropBoxCell(outcome.finalCell),
       };
 
       addLog({
@@ -3772,14 +3971,10 @@ async function start() {
         report.replacedBonus = applied.tookIncoming ? applied.previous : incoming;
 
         player.lapsCompleted = (player.lapsCompleted || 0) + 1;
-        pushPrize(player, {
-          name: "Ключ ядра",
-          extra: `КРУГ ${player.lapsCompleted}`,
-          description: "Полный проход поля. Можно начать новый круг, инвентарь сохранится.",
-          value: 0,
-          cellId: 64,
-          receivedAt: Date.now(),
-        });
+        // Примечание: "Ключ ядра" больше не заносится в prizeLog как товарный приз магазина,
+        // чтобы не дублировать главный приз (МЕГА-КРИСТАЛЛ).
+        // Ключ Ядра является почетной ачивкой, которая отображается в кабинете (вкладка "Награды")
+        // и при подтверждении выдачи награждается красивой медалькой рядом с именем игрока.
         // Фишка остаётся на клетке 64 (Ядро Сети) до следующего хода или одобрения,
         // после чего снимается на клетку 0 с записью lap_unwrap.
 
@@ -4736,15 +4931,15 @@ async function start() {
       broadcastState();
     });
 
-    // Admin explicitly consumes/redeems a player's active bonus
+    // Admin explicitly consumes/redeems a player's active bonus or case coupon
     socket.on("admin:consume_bonus", (raw: unknown) => {
       if (!isAdmin) {
         socket.emit("error", "Списать бонус может только администратор.");
         return;
       }
-      const needle = String(
-        typeof raw === "string" ? raw : (raw as { playerId?: string })?.playerId || ""
-      );
+      const payload = typeof raw === "object" && raw !== null ? (raw as { playerId?: string; coupon?: string }) : {};
+      const needle = String(typeof raw === "string" ? raw : payload.playerId || "");
+      const coupon = typeof payload.coupon === "string" ? payload.coupon : undefined;
       const player = gameState.players.find(
         (p) => p.id === needle || p.name === needle || p.alias === needle
       );
@@ -4752,17 +4947,15 @@ async function start() {
         socket.emit("error", "Игрок для списания бонуса не найден.");
         return;
       }
-      const label = consumePlayerBonus(player);
+      const label = consumePlayerBonus(player, coupon);
       if (!label) {
-        socket.emit("error", "У этого игрока нет активного бонуса.");
+        socket.emit("error", "У этого игрока нет активного бонуса или непогашенного купона.");
         return;
       }
       if (label) {
-        const usedBonus = { extra: label, name: label };
-
         addLog({
           id: "bonus_consume_" + Date.now(),
-          message: `✅ Администратор списал бонус "${usedBonus.extra || usedBonus.name}" игрока ${shownName(player)} (подтверждено использование в реальной жизни).`,
+          message: `✅ Администратор списал/погасил «${label}» игрока ${shownName(player)} (подтверждено использование в реальной жизни).`,
           timestamp: new Date().toLocaleTimeString(),
           type: "admin",
         });
@@ -4770,7 +4963,7 @@ async function start() {
         if (player.telegramId || player.name) {
           sendTelegramMessage(
             player.telegramId || player.name,
-            `🎁 <b>БОНУС ИСПОЛЬЗОВАН!</b>\nАдминистратор подтвердил погашение вашего бонуса (${escapeHtml(usedBonus.extra || usedBonus.name)}) в реальной жизни.`
+            `🎁 <b>ПРИЗ / КУПОН ПОГАШЕН!</b>\nАдминистратор подтвердил погашение вашей скидки/бонуса (${escapeHtml(label)}) в реальной жизни.`
           );
         }
 
@@ -4930,12 +5123,12 @@ async function start() {
           online: players.filter((p) => p.isOnline).length,
           awaitingTurn: players.filter((p) => p.turnRequested).length,
           approvedTurns: players.reduce((s, p) => s + turnsLeftFor(p), 0),
-          unredeemedPrizes: players
-            .filter((p) => p.activeBonus)
-            .map((p) => ({
+          unredeemedPrizes: players.flatMap((p) =>
+            getUnredeemedPrizesForPlayer(p).map((item) => ({
               name: shownName(p),
-              prize: p.activeBonus!.extra || p.activeBonus!.name,
-            })),
+              prize: item.prize,
+            }))
+          ),
           idleHidden: players.filter((p) => !isTokenVisible(p, hide, now)).length,
         })
       );
@@ -5016,7 +5209,9 @@ async function start() {
   app.get("/metrics", requireInternalAuth, (req, res) => {
     const online = gameState.players.filter((p) => p.isOnline).length;
     const awaitingTurn = gameState.players.filter((p) => p.turnRequested).length;
-    const withBonus = gameState.players.filter((p) => p.activeBonus).length;
+    const withBonus = gameState.players.filter(
+      (p) => p.role === "player" && (p.activeBonus || (Array.isArray(p.prizeLog) && p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра")))
+    ).length;
     const firestoreUp = firestore.getStatus() === "connected" ? 1 : 0;
 
     const lines = [

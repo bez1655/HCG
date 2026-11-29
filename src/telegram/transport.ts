@@ -327,7 +327,7 @@ export async function callTelegram(
   token: string,
   method: string,
   payload: unknown,
-  timeoutMs = 20_000
+  timeoutMs = 5_000
 ): Promise<TelegramReply> {
   const all = getRoutes();
   const body = JSON.stringify(payload);

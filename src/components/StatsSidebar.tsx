@@ -4,6 +4,7 @@ import { BarChart2, ChevronRight, ChevronLeft, MapPin, Repeat } from "lucide-rea
 import { GameState } from "../types";
 import PlayerAvatarWithBadges from "./PlayerAvatarWithBadges";
 import ActiveTurnIndicator from "./ActiveTurnIndicator";
+import LapMedal, { getConfirmedLaps } from "./LapMedal";
 import { playSound } from "../utils/sounds";
 import { turnsLeft } from "../game/rules";
 
@@ -159,6 +160,7 @@ export default function StatsSidebar({ gameState, onSelectCell }: StatsSidebarPr
                             >
                               {player.name}
                             </span>
+                            <LapMedal laps={getConfirmedLaps(player)} size="sm" />
                             {/* Pulse Indicator next to player's name */}
                             <ActiveTurnIndicator
                               player={player}
