@@ -703,12 +703,9 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
     }
 
     if (prizes.length > 0) {
-      lines.push("", "<b>Призы к выдаче</b> (самые свежие)");
+      lines.push("", "<b>Призы к выдаче</b>");
       for (const p of prizes.slice(0, 10)) {
         lines.push(`• ${who(p)} — ${escapeHtml(p.prize)}`);
-      }
-      if (prizes.length > 10) {
-        lines.push(`<i>...и ещё ${prizes.length - 10} призов (посмотреть все: /prizes)</i>`);
       }
     }
 
@@ -1266,34 +1263,8 @@ bot.command("history", adminManager.middleware(), async (ctx) => {
 bot.command("prizes", adminManager.middleware(), async (ctx) => {
   const target = ctx.message.text.replace(/^\/prizes(@\S+)?\s*/i, "").trim();
   if (!target) {
-    try {
-      const res = await internalFetch("/api/admin/pending-summary");
-      if (!res.ok) return ctx.reply("❌ Не удалось получить список призов.");
-      const data = (await res.json()) as {
-        unredeemedPrizes?: Array<{ name: string; alias: string | null; prize: string; at?: number }>;
-      };
-      const list = data.unredeemedPrizes || [];
-      if (list.length === 0) {
-        return ctx.reply("🎁 <b>Невыданных призов нет</b> — всё выдано!", { parse_mode: "HTML" });
-      }
-      const who = (p: { name: string; alias: string | null }) =>
-        p.alias ? `${escapeHtml(p.alias)} (${escapeHtml(p.name)})` : escapeHtml(p.name);
-
-      const lines = [`🎁 <b>ВСЕ НЕВЫДАННЫЕ ПРИЗЫ (${list.length}):</b>`, ""];
-      for (let i = 0; i < Math.min(list.length, 30); i++) {
-        const p = list[i];
-        lines.push(`${i + 1}. <b>${who(p)}</b> — ${escapeHtml(p.prize)}`);
-      }
-      if (list.length > 30) {
-        lines.push("", `<i>...и ещё ${list.length - 30} призов.</i>`);
-      }
-      lines.push("", "Списать приз: <code>/redeem @хендл</code>");
-      return ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
-    } catch (e: any) {
-      return ctx.reply(`⚠️ Ошибка: ${e.message}`);
-    }
+    return ctx.reply("Использование: /prizes <@хендл или Псевдоним>");
   }
-
   try {
     const res = await internalFetch(`/api/admin/player-prizes?target=${encodeURIComponent(target)}`);
     const data = (await res.json()) as { success?: boolean; html?: string; error?: string };

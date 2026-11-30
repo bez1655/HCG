@@ -8,8 +8,11 @@
  *
  * Bump BUILD when shipping a change that must be verifiable on a server.
  */
-export const BUILD = "2026-11-28.1";
+export const BUILD = "2026-11-30.1";
 export const FEATURES = [
+  "video background soft shadow vignette (no pitch black) matching UI layout zones",
+  "UI elements placed in empty shaded areas without covering cells 0..64 or overlapping",
+  "fixed bot /requests turn batch summary & /prizes unredeemed list",
   "core key achievement, lap medals, fixed duplicate end-of-lap prize, sidebar video background",
   "access & security journal, multi-account IP control, bot /multis /whois /export_ips, historical log import",
   "deploy-script update broadcast prompt with build guard",

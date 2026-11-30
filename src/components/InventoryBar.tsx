@@ -51,15 +51,15 @@ export default function InventoryBar({
   return (
     <div className="flex flex-col items-start gap-1 select-none pointer-events-auto">
       {/* Header title as seen on screenshot */}
-      <div className="w-[82px] text-center px-1.5 py-0.5 bg-[#050c18]/90 border border-[#00f0ff]/70 rounded-lg shadow-[0_0_10px_rgba(0,240,255,0.4)] flex items-center justify-center gap-1">
-        <span className="text-[10px]">🛍️</span>
-        <span className="font-mono text-[9px] font-black tracking-[0.15em] text-[#00f0ff] uppercase drop-shadow-[0_0_8px_rgba(0,240,255,0.8)]">
+      <div className="w-[76px] text-center px-1 py-0.5 bg-[#050c18]/90 border border-[#00f0ff]/70 rounded-lg shadow-[0_0_10px_rgba(0,240,255,0.4)] flex items-center justify-center gap-1">
+        <span className="text-[9px]">🛍️</span>
+        <span className="font-mono text-[8.5px] font-black tracking-[0.12em] text-[#00f0ff] uppercase drop-shadow-[0_0_8px_rgba(0,240,255,0.8)]">
           ИНВЕНТАРЬ
         </span>
       </div>
 
       {/* 3 vertical cyber slots with icon on top and 2-line centered label */}
-      <div className="flex flex-col gap-1.5 w-[82px]">
+      <div className="flex flex-col gap-1.5 w-[76px]">
         {items.map((item) => {
           const isActive = activeItem === item.id;
           const isUsable = !disabled;

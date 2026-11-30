@@ -1081,7 +1081,7 @@ export default function BoardView({
           >
             {/* --- TOP FLOATING OVERLAY HUD --- */}
             {/* The game title is already rendered at the top of the video background (BoardHAP.mp4). */}
-            <div className="absolute top-0 left-0 right-0 pt-[max(48px,env(safe-area-inset-top))] px-2 z-40 pointer-events-none flex flex-col items-center">
+            <div className="absolute top-0 left-0 right-0 pt-[max(10px,env(safe-area-inset-top))] px-2 z-40 pointer-events-none flex flex-col items-center">
               {/* Top Status Cards Row: Hero Card | Core 64 Capsule | Lap Capsule */}
               <div className="w-full flex items-center justify-between gap-1.5 pointer-events-auto select-none">
                 {/* Left: Hero Card with chamfered corner */}
@@ -1174,8 +1174,8 @@ export default function BoardView({
               </div>
             </div>
 
-          {/* --- LEFT VERTICAL INVENTORY DOCK: Sits cleanly inside the black sidebar on the left --- */}
-          <div className="absolute top-[96px] left-1 z-30 pointer-events-auto">
+          {/* --- LEFT VERTICAL INVENTORY DOCK: Sits cleanly in the left shaded margin --- */}
+          <div className="absolute top-[70px] left-1.5 z-30 pointer-events-auto">
             <InventoryBar
               inventory={me?.inventory}
               activeItem={selectedItem}
@@ -1401,11 +1401,11 @@ export default function BoardView({
         {/* --- END OF BOARD CONTAINER --- */}
 
         {/* --- BOTTOM ACTION ROW: DICE ON LEFT, STATUS/BONUS ON RIGHT (MATCHES SCREENSHOT) --- */}
-        <div className="absolute bottom-[58px] left-2 right-2 z-30 pointer-events-auto flex items-end gap-2 select-none">
+        <div className="absolute bottom-[54px] left-2 right-2 z-30 pointer-events-auto flex items-end gap-2 select-none">
           {/* 1. Left: Compact Dice Card Box */}
-          <div className="w-[114px] shrink-0 bg-[#050c18]/92 border border-[#00f0ff]/60 rounded-2xl p-2 flex flex-col items-center justify-between min-h-[124px] shadow-[0_0_16px_rgba(0,240,255,0.3)] backdrop-blur-md">
+          <div className="w-[106px] shrink-0 bg-[#050c18]/92 border border-[#00f0ff]/60 rounded-2xl p-1.5 flex flex-col items-center justify-between min-h-[116px] shadow-[0_0_16px_rgba(0,240,255,0.3)] backdrop-blur-md">
             {/* Top: Turns Counter Plaque: ВАШИ ХОДЫ / ХОД ОДОБРЕН */}
-            <div className="px-2 py-0.5 bg-[#081830]/95 border border-[#00f0ff]/70 rounded-full flex items-center justify-center gap-1 shadow-[0_0_10px_rgba(0,240,255,0.4)] w-full">
+            <div className="px-1.5 py-0.5 bg-[#081830]/95 border border-[#00f0ff]/70 rounded-full flex items-center justify-center gap-1 shadow-[0_0_10px_rgba(0,240,255,0.4)] w-full">
               <span className="font-mono text-[8px] font-bold text-white/90 tracking-wider">
                 {myTurnsLeft > 1
                   ? `ХОДОВ: ${myTurnsLeft}`
@@ -1442,22 +1442,22 @@ export default function BoardView({
                 title="Бросить кубик"
               >
                 <div className="absolute inset-0 rounded-full bg-gradient-to-r from-[#ff7a18] via-[#c45c0c] to-[#ffd36a] opacity-75 blur-md animate-pulse scale-110 pointer-events-none" />
-                <div className="relative w-12 h-12 transition-all duration-300 flex items-center justify-center drop-shadow-[0_0_14px_rgba(255,122,24,0.9)] animate-pulse">
+                <div className="relative w-11 h-11 transition-all duration-300 flex items-center justify-center drop-shadow-[0_0_14px_rgba(255,122,24,0.9)] animate-pulse">
                   <img
                     src="/Dice.png?v=34"
                     alt="Кубик"
-                    className="object-contain filter drop-shadow-[0_0_10px_rgba(255,122,24,0.9)] relative z-10 w-11 h-11"
+                    className="object-contain filter drop-shadow-[0_0_10px_rgba(255,122,24,0.9)] relative z-10 w-10 h-10"
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/assets/ui/icon_loaded_dice.png";
                     }}
                   />
                 </div>
-                <div className="mt-0.5 text-center font-syne font-black uppercase tracking-wider text-[9px] leading-tight select-none">
+                <div className="mt-0.5 text-center font-syne font-black uppercase tracking-wider text-[8.5px] leading-tight select-none">
                   <span className="text-[#00ffaa] drop-shadow-[0_0_6px_rgba(0,255,170,0.9)] animate-pulse">
                     {isRolling ? "БРОСОК..." : "БРОСИТЬ КУБИК"}
                   </span>
                   {myTurnsLeft > 1 && !isRolling && (
-                    <span className="block text-[8px] md:text-[9px] text-[#00ffaa]/90 font-mono">
+                    <span className="block text-[7.5px] md:text-[8.5px] text-[#00ffaa]/90 font-mono">
                       ОСТАЛОСЬ {myTurnsLeft}
                     </span>
                   )}
@@ -1477,11 +1477,11 @@ export default function BoardView({
                 }`}
                 title="Запросить ход"
               >
-                <div className="relative w-12 h-12 transition-all duration-300 flex items-center justify-center">
+                <div className="relative w-11 h-11 transition-all duration-300 flex items-center justify-center">
                   <img
                     src="/Dice.png?v=34"
                     alt="Кубик"
-                    className={`object-contain filter relative z-10 w-11 h-11 ${
+                    className={`object-contain filter relative z-10 w-10 h-10 ${
                       me?.turnRequested ? "drop-shadow-[0_0_10px_rgba(245,158,11,0.6)]" : "opacity-75"
                     }`}
                     onError={(e) => {
@@ -1489,7 +1489,7 @@ export default function BoardView({
                     }}
                   />
                 </div>
-                <div className="mt-0.5 text-center font-mono font-black uppercase tracking-wider text-[9px] md:text-[10px] leading-tight select-none">
+                <div className="mt-0.5 text-center font-mono font-black uppercase tracking-wider text-[8.5px] md:text-[9.5px] leading-tight select-none">
                   <span className={me?.turnRequested ? "text-amber-300 animate-pulse" : "text-[#00ffaa] hover:underline"}>
                     {me?.turnRequested
                       ? me?.turnsRequested && me.turnsRequested > 1
@@ -1498,7 +1498,7 @@ export default function BoardView({
                       : "ЗАПРОСИТЬ ХОД"}
                   </span>
                   {myTurnsLeft > 0 && !me?.turnRequested && (
-                    <span className="block text-[8px] md:text-[9px] text-[#facc15] font-mono">
+                    <span className="block text-[7.5px] md:text-[8.5px] text-[#facc15] font-mono">
                       ХОДОВ: {myTurnsLeft}
                     </span>
                   )}
@@ -1521,7 +1521,7 @@ export default function BoardView({
               : latestCoupon?.name || latestCoupon?.extra || "СКИДКА В HAPSTORE";
 
             return (
-              <div className="flex-1 min-w-0 bg-gradient-to-b from-[#1a1104]/95 to-[#0b0701]/95 border-2 border-[#f5c542]/70 rounded-2xl p-2.5 text-center shadow-[0_0_18px_rgba(234,179,8,0.3)] backdrop-blur-md flex flex-col items-center justify-between min-h-[124px] gap-1">
+              <div className="flex-1 min-w-0 bg-gradient-to-b from-[#1a1104]/95 to-[#0b0701]/95 border-2 border-[#f5c542]/70 rounded-2xl p-2 text-center shadow-[0_0_18px_rgba(234,179,8,0.3)] backdrop-blur-md flex flex-col items-center justify-between min-h-[116px] gap-1">
                 <div className="flex items-center justify-center gap-1.5 font-syne text-[10px] text-yellow-400 font-extrabold uppercase tracking-wider">
                   <Gift size={13} className="text-yellow-400 animate-bounce" />
                   <span>СТАТУС: ЖДЁТ СПИСАНИЯ 🎁</span>
