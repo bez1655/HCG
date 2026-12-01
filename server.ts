@@ -33,7 +33,8 @@ import {
 } from "./src/game/telegramIdentity";
 // Правило видимости применяет клиент (доска и админка); серверу нужны только
 // проверка настройки и значение по умолчанию.
-import { normaliseHideAfterHours, DEFAULT_HIDE_AFTER_HOURS, isTokenVisible } from "./src/game/presence";
+import { DEFAULT_HIDE_AFTER_HOURS, isTokenVisible } from "./src/game/presence";
+import { registerAdminBoardHandlers } from "./src/server/adminBoardHandlers";
 import {
   isQuietHours,
   playersDueReminder,
@@ -123,7 +124,6 @@ import {
   updatePlayerSchema,
   registerPlayerSchema,
   setPlayerPasswordSchema,
-  calibrateCellSchema,
   resetGameSchema,
   updateAvatarSchema,
 } from "./src/validation/schemas";
@@ -657,7 +657,7 @@ function hydrateTurnJournal(): void {
  * Bump together with bot/src/version.ts when shipping something that must be
  * verifiable on a live server.
  */
-const SERVER_BUILD = "2026-11-30.1";
+const SERVER_BUILD = "2026-12-01.1";
 
 // ---------------------------------------------------------------------------
 // Persisted-state schema version.
@@ -3168,15 +3168,12 @@ async function start() {
       type: "admin",
     });
 
-    const targetSocket = playerSockets.get(player.id);
-    if (targetSocket) {
-      targetSocket.emit("toast:achievement", {
-        title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
-        message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
-        icon: "🎖️",
-        type: "lap",
-      });
-    }
+    io.to(`player:${player.id}`).emit("toast:achievement", {
+      title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
+      message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
+      icon: "🎖️",
+      type: "lap",
+    });
 
     saveState();
     broadcastState();
@@ -4715,112 +4712,16 @@ async function start() {
     });
 
     // Admin calibrate coordinates
-    socket.on("admin:calibrate_cell", (raw: unknown) => {
-      if (!isAdmin) return;
-      const parsedCal = validate(calibrateCellSchema, raw);
-      if (!parsedCal.ok) {
-        socket.emit("error", parsedCal.error);
-        return;
-      }
-      const cal = parsedCal.data;
-      const cell = gameState.cells.find((c) => c.id === cal.cellId);
-      if (cell) {
-        cell.x = cal.x;
-        cell.y = cal.y;
-
-        // Save in memory map and persist immediately to Firestore and local disk
-        cellCalibrationMap[cal.cellId] = { x: cal.x, y: cal.y };
+    registerAdminBoardHandlers(socket, isAdmin, {
+      getState: () => gameState,
+      persistCalibration: (cellId, position) => {
+        cellCalibrationMap[cellId] = position;
         saveCalibration();
-        saveState();
-        broadcastState();
-      }
-    });
-
-    /**
-     * Через сколько часов бездействия убирать фишку с доски.
-     *
-     * Настройкой, а не константой: подходящий срок зависит от того, как
-     * часто идёт игра. 0 выключает правило — доска показывает всех.
-     */
-    socket.on("admin:set_token_timeout", (rawHours: unknown) => {
-      if (!isAdmin) return;
-      const hours = normaliseHideAfterHours(rawHours);
-      gameState.hideTokensAfterHours = hours;
-
-      addLog({
-        id: "token_timeout_" + Date.now(),
-        message:
-          hours > 0
-            ? `⚙️ Фишки игроков скрываются после ${hours} ч без активности.`
-            : "⚙️ Фишки игроков больше не скрываются: показываются все.",
-        timestamp: new Date().toLocaleTimeString(),
-        type: "admin",
-      });
-
-      saveState();
-      broadcastSlices("logs", "meta");
-    });
-
-    // Admin toggle calibration mode
-    socket.on("admin:toggle_calibration", (mode: boolean) => {
-      if (!isAdmin) return;
-      gameState.calibrationMode = mode;
-      broadcastState();
-    });
-
-    // Admin select cell for calibration
-    socket.on("admin:select_calibration_cell", (cellId: number | null) => {
-      if (!isAdmin) return;
-      gameState.selectedCalibrationCellId = cellId;
-      broadcastState();
-    });
-
-    // Admin set board background image
-    socket.on("admin:set_board_image", (image: string | null) => {
-      if (!isAdmin) return;
-      gameState.boardImage = image;
-      addLog({
-        id: "board_img_" + Date.now(),
-        message: image
-          ? "🖼️ Фоновое изображение карты обновлено!"
-          : "🖼️ Установлен стандартный фон.",
-        timestamp: new Date().toLocaleTimeString(),
-        type: "admin",
-      });
-      saveState();
-      broadcastState();
-    });
-
-    // Admin set login background
-    socket.on("admin:set_login_background", (image: string | null) => {
-      if (!isAdmin) return;
-      gameState.loginBackground = image;
-      addLog({
-        id: "login_bg_" + Date.now(),
-        message: image
-          ? "🖼️ Фон экрана входа обновлен!"
-          : "🖼️ Установлен стандартный фон экрана входа.",
-        timestamp: new Date().toLocaleTimeString(),
-        type: "admin",
-      });
-      saveState();
-      broadcastState();
-    });
-
-    // Admin set rules background
-    socket.on("admin:set_rules_background", (image: string | null) => {
-      if (!isAdmin) return;
-      gameState.rulesBackground = image;
-      addLog({
-        id: "rules_bg_" + Date.now(),
-        message: image
-          ? "🖼️ Фон экрана правил обновлен!"
-          : "🖼️ Установлен стандартный фон экрана правил.",
-        timestamp: new Date().toLocaleTimeString(),
-        type: "admin",
-      });
-      saveState();
-      broadcastState();
+      },
+      addLog,
+      saveState,
+      broadcastState,
+      broadcastSlices,
     });
 
     // Player requests turn. The optional argument is how many rolls they need

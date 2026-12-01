@@ -8,7 +8,7 @@
  *
  * Bump BUILD when shipping a change that must be verifiable on a server.
  */
-export const BUILD = "2026-11-30.1";
+export const BUILD = "2026-12-01.1";
 export const FEATURES = [
   "video background soft shadow vignette (no pitch black) matching UI layout zones",
   "UI elements placed in empty shaded areas without covering cells 0..64 or overlapping",
