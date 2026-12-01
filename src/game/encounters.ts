@@ -9,7 +9,6 @@ import type {
   Player,
   CharacterClass,
   CharacterStats,
-  LoyaltyRank,
   EncounterType,
   BossEncounter,
   QuestEncounter,
@@ -34,14 +33,14 @@ export const CLASS_LABEL: Record<CharacterClass, string> = {
 
 export { RANK_LABEL } from "./loyalty";
 
-const CLASS_STATS: Record<CharacterClass, CharacterStats> = {
+export const CLASS_STATS: Record<CharacterClass, CharacterStats> = {
   picker: { str: 3, int: 1, lck: 2 },
   courier: { str: 2, int: 1, lck: 3 },
   clerk: { str: 1, int: 2, lck: 3 },
   analyst: { str: 1, int: 3, lck: 2 },
 };
 
-const CLASSES: CharacterClass[] = ["picker", "courier", "clerk", "analyst"];
+export const CLASSES: CharacterClass[] = ["picker", "courier", "clerk", "analyst"];
 
 export function isBossCell(cellId: number): boolean {
   return (BOSS_CELL_IDS as readonly number[]).includes(cellId);
@@ -59,12 +58,6 @@ export function getEncounterType(cellId: number): EncounterType | null {
   if (isQuestCell(cellId)) return "quest";
   if (isMerchantCell(cellId)) return "merchant";
   return null;
-}
-
-export function loyaltyRankFrom(credits: number, laps: number): LoyaltyRank {
-  void credits;
-  void laps;
-  return "intern";
 }
 
 function classFromId(id: string): CharacterClass {
@@ -226,7 +219,7 @@ export function createMerchantEncounter(cellId: number, player?: Player): Mercha
       id: "stamp",
       text: player?.pendingCheckBonus
         ? "Хром-печать уже горит"
-        : "Хром-печать: +1 к следующей проверке",
+        : "Хром-печать: +1 к следующей проверке (сгорает при любом результате)",
     },
   ];
   if (player?.skipNextTurn) {

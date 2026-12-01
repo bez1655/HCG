@@ -109,6 +109,8 @@ export interface Player {
   feverMode?: boolean;
   /** How many full board loops this player has closed. */
   lapsCompleted?: number;
+  /** How many completed loops have been officially confirmed/awarded by admin. */
+  confirmedLaps?: number;
   /** Active drop box session awaiting player's choice */
   pendingDropBox?: DropBoxSession | null;
   /** Tabletop class. Cosmetic + one combat check, never extra turns. */
@@ -239,6 +241,8 @@ export interface GameLog {
 }
 
 export interface GameState {
+  /** Version of board coordinates, independent of game progress. */
+  boardLayoutVersion?: number;
   /** Version of the persisted shape; see migrateState() in server.ts. */
   schemaVersion?: number;
   /**

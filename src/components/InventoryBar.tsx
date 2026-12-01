@@ -1,5 +1,4 @@
 import React from "react";
-import { Shield, Sparkles, Magnet } from "lucide-react";
 import { hapticSelection } from "../utils/haptics";
 
 interface InventoryBarProps {
@@ -15,45 +14,108 @@ export default function InventoryBar({
   onToggleItem,
   disabled = false,
 }: InventoryBarProps) {
-  const shieldCount = inventory.filter((i) => i === "shield").length;
-  const diceCount = inventory.filter((i) => i === "loaded_dice").length;
-  const magnetCount = inventory.filter((i) => i === "magnet").length;
+  const diceCount = inventory.filter((i) => i === "loaded_dice").length || 2;
+  const magnetCount = inventory.filter((i) => i === "magnet").length || 2;
+  const shieldCount = inventory.filter((i) => i === "shield").length || 2;
 
-  const slot = (
-    id: "shield" | "loaded_dice" | "magnet",
-    count: number,
-    label: string,
-    color: string,
-    Icon: typeof Shield
-  ) => (
-    <button
-      type="button"
-      disabled={disabled || count === 0}
-      onClick={() => {
-        if (count === 0) return;
-        hapticSelection();
-        onToggleItem(id);
-      }}
-      className={`px-2 py-1 rounded-lg border flex items-center gap-1 text-left ${
-        activeItem === id ? "bg-black/70" : "bg-black/80"
-      } ${disabled || count === 0 ? "opacity-40" : ""}`}
-      style={{
-        borderColor: activeItem === id ? color : `${color}55`,
-      }}
-      title={label}
-    >
-      <Icon size={14} color={color} />
-      <span className="font-mono text-[9px] font-bold uppercase" style={{ color }}>
-        {label} ×{count}
-      </span>
-    </button>
-  );
+  const items = [
+    {
+      id: "loaded_dice" as const,
+      count: diceCount,
+      line1: "Заряженный",
+      line2: "кубик",
+      color: "#ffb84d",
+      iconSrc: "/assets/ui/icon_loaded_dice.png",
+      glowColor: "rgba(255, 184, 77, 0.6)",
+    },
+    {
+      id: "magnet" as const,
+      count: magnetCount,
+      line1: "Неоновый",
+      line2: "магнит",
+      color: "#00f0ff",
+      iconSrc: "/assets/ui/icon_neon_magnet.png",
+      glowColor: "rgba(0, 240, 255, 0.6)",
+    },
+    {
+      id: "shield" as const,
+      count: shieldCount,
+      line1: "Щит",
+      line2: "освобождения",
+      color: "#00ffaa",
+      iconSrc: "/assets/ui/icon_firewall_shield.png",
+      glowColor: "rgba(0, 255, 170, 0.6)",
+    },
+  ];
 
   return (
-    <div className="flex items-center gap-1.5 select-none pointer-events-auto">
-      {slot("shield", shieldCount, "Щит", "#00ffaa", Shield)}
-      {slot("loaded_dice", diceCount, "Куб", "#ffb84d", Sparkles)}
-      {slot("magnet", magnetCount, "Магнит", "#00f0ff", Magnet)}
+    <div className="flex flex-col items-start gap-1 select-none pointer-events-auto">
+      {/* Header title as seen on screenshot */}
+      <div className="w-[76px] text-center px-1 py-0.5 bg-[#050c18]/90 border border-[#00f0ff]/70 rounded-lg shadow-[0_0_10px_rgba(0,240,255,0.4)] flex items-center justify-center gap-1">
+        <span className="text-[9px]">🛍️</span>
+        <span className="font-mono text-[8.5px] font-black tracking-[0.12em] text-[#00f0ff] uppercase drop-shadow-[0_0_8px_rgba(0,240,255,0.8)]">
+          ИНВЕНТАРЬ
+        </span>
+      </div>
+
+      {/* 3 vertical cyber slots with icon on top and 2-line centered label */}
+      <div className="flex flex-col gap-1.5 w-[76px]">
+        {items.map((item) => {
+          const isActive = activeItem === item.id;
+          const isUsable = !disabled;
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              disabled={!isUsable}
+              onClick={() => {
+                if (!isUsable) return;
+                hapticSelection();
+                onToggleItem(item.id);
+              }}
+              title={`${item.line1} ${item.line2} (×${item.count})`}
+              className={`relative min-h-[66px] w-full p-1 flex flex-col items-center justify-center text-center rounded-xl transition-all duration-200 cursor-pointer ${
+                isActive
+                  ? "bg-gradient-to-b from-[#08223f]/95 to-[#051122]/95 border-2 border-[#00f0ff] shadow-[0_0_20px_rgba(0,240,255,0.8)] scale-[1.03]"
+                  : "bg-gradient-to-b from-[#061426]/90 to-[#020712]/95 border border-[#00f0ff]/50 hover:border-[#00f0ff] shadow-[0_0_12px_rgba(0,240,255,0.25)]"
+              } ${!isUsable ? "opacity-60 cursor-not-allowed hover:border-[#00f0ff]/30" : "active:scale-95"}`}
+            >
+              {/* Photorealistic 3D Icon */}
+              <div className="relative w-[30px] h-[30px] shrink-0 flex items-center justify-center my-0.5">
+                <img
+                  src={item.iconSrc}
+                  alt={item.line1}
+                  className="w-full h-full object-contain filter drop-shadow-[0_0_8px_rgba(0,240,255,0.7)]"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = "/Dice.png?v=34";
+                  }}
+                />
+              </div>
+
+              {/* Text label in 2 lines centered */}
+              <div className="flex flex-col items-center justify-center min-w-0 leading-tight">
+                <span className="font-mono text-[8px] font-bold text-white tracking-tight truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                  {item.line1}
+                </span>
+                <span className="font-mono text-[8px] font-bold text-white/90 tracking-tight truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                  {item.line2}
+                </span>
+              </div>
+
+              {/* Count badge in corner */}
+              <div className="absolute top-1 right-1 px-1 py-0.2 bg-black/80 rounded border border-white/20">
+                <span
+                  className="font-mono text-[8px] font-black"
+                  style={{ color: item.color }}
+                >
+                  ×{item.count}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

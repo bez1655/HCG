@@ -6,6 +6,7 @@ import { getLoyaltyDiscountPercent, loyaltyPerkLine, DISCOUNT_TABLE_TEXT } from 
 import { getPlayerAchievements } from "../utils/achievements";
 import PlayerAchievementBadges from "./PlayerAchievementBadges";
 import ChipImage from "./ChipImage";
+import LapMedal, { getConfirmedLaps } from "./LapMedal";
 import { CYBER_SKINS, CYBER_NEON_COLORS, getSkinBySrc } from "../game/skins";
 import { playSound } from "../utils/sounds";
 import { hapticNotification, hapticSelection } from "../utils/haptics";
@@ -28,7 +29,7 @@ export default function PlayerCabinet({
   const [tab, setTab] = useState<"prizes" | "badges" | "skins" | "hero">("prizes");
   if (me) ensurePlayerRpg(me);
   const achievements = me ? getPlayerAchievements(me, gameState) : [];
-  const rows = [...prizes].reverse();
+  const rows = [...prizes].filter((r) => r.name !== "Ключ ядра").reverse();
 
   // Custom skin & color state
   const [selectedChip, setSelectedChip] = useState<string>(me?.chipImage || "/chips/chip_1.svg");
@@ -42,7 +43,10 @@ export default function PlayerCabinet({
       <div className="relative w-full max-w-sm bg-black/95 border-2 border-[#00ffaa]/40 rounded-2xl p-4 font-mono text-xs text-white shadow-[0_0_25px_rgba(0,255,170,0.25)]">
         {/* Header */}
         <div className="flex justify-between items-center border-b border-white/10 pb-2 mb-3">
-          <span className="text-[#00ffaa] font-black tracking-widest uppercase">Мой кабинет</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[#00ffaa] font-black tracking-widest uppercase">Мой кабинет</span>
+            <LapMedal laps={getConfirmedLaps(me)} size="sm" />
+          </div>
           <button type="button" onClick={onClose} className="text-white/60 hover:text-white transition-colors">
             <X size={16} />
           </button>
@@ -147,6 +151,20 @@ export default function PlayerCabinet({
         {/* Tab 2: Badges & Achievements */}
         {tab === "badges" && (
           <div className="space-y-3">
+            {me && getConfirmedLaps(me) > 0 && (
+              <div className="border border-yellow-400/60 bg-gradient-to-r from-yellow-500/20 via-amber-500/15 to-yellow-600/20 rounded-xl p-2.5 flex items-center justify-between shadow-[0_0_12px_rgba(250,204,21,0.25)]">
+                <div className="flex items-center gap-2">
+                  <div className="text-xl">🎖️</div>
+                  <div>
+                    <div className="font-bold text-yellow-300">Ключ Ядра Сети</div>
+                    <div className="text-[10px] text-yellow-100/70">
+                      Подтверждено полных кругов: <b>{getConfirmedLaps(me)}</b>
+                    </div>
+                  </div>
+                </div>
+                <LapMedal laps={getConfirmedLaps(me)} size="md" />
+              </div>
+            )}
             {me && <PlayerAchievementBadges player={me} gameState={gameState} />}
             {achievements.length === 0 && (
               <div className="text-white/40 text-center py-6">Наград пока нет — ходите по доске</div>

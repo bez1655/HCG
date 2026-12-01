@@ -45,6 +45,8 @@ export interface RollRecord {
   extraRoll?: boolean;
   /** Игрок дошёл до финиша. */
   finished?: boolean;
+  /** Попадание на клетку Кибер-дропа (кейса). */
+  isDropBox?: boolean;
 }
 
 export interface RollReportInput {
@@ -55,6 +57,8 @@ export interface RollReportInput {
   turnsRemaining: number;
   /** Сколько бросков было одобрено, когда пачка открывалась. */
   turnsApproved?: number;
+  /** Игрок находится в процессе выбора кейса */
+  hasPendingDropBox?: boolean;
 }
 
 /** Значок клетки: тип видно с одного взгляда, без чтения текста. */
@@ -128,6 +132,7 @@ function rollLine(r: RollRecord, index: number, total: number): string {
     }
   }
 
+  if (r.isDropBox) parts.push("   📦 <b>Попал на Кибер-дроп (открывает кейс)</b>");
   if (r.extraRoll) parts.push("   ⚡ дополнительный бросок сверх пачки");
   if (r.finished) parts.push("   🏁 круг пройден");
 
@@ -193,7 +198,11 @@ export function formatRollReport(input: RollReportInput): string {
    * именно здесь.
    */
   if (prizes.length === 0) {
-    lines.push("✅ <b>Призов нет</b> — выдавать нечего.");
+    if (input.hasPendingDropBox || rolls.some((r) => r.isDropBox)) {
+      lines.push("📦 <b>Кибер-дроп:</b> игрок выбирает кейс с купоном со скидкой!");
+    } else {
+      lines.push("✅ <b>Призов нет</b> — выдавать нечего.");
+    }
   } else if (prizes.length === 1) {
     lines.push(`🎁 <b>К ВЫДАЧЕ: ${escape(prizeLabel(prizes[0]))}</b>`);
   } else {

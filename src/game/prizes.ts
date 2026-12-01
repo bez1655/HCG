@@ -13,7 +13,7 @@ function blob(b: ActiveBonus | null | undefined): string {
 export function crystalTier(bonus: ActiveBonus | null | undefined): number {
   const s = blob(bonus);
   if (!s.trim()) return 0;
-  if (s.includes("МЕГА")) return 3;
+  if (s.includes("МЕГА") || bonus?.value === 13800) return 3;
   if (s.includes("МАЛЫЙ")) return 1;
   if (s.includes("КРИСТАЛЛ")) return 2;
   return 0;
@@ -43,4 +43,13 @@ export function keepBetterPrize(
     return { active: incoming, replaced: true };
   }
   return { active: current, replaced: false };
+}
+
+/** Искоренение устаревших терминов виртуальной валюты (CR, кредиты) для идеальной чистоты UI. */
+export function cleanPrizeText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(/\b(\d+)\s*CR\b/gi, "СКИДКА $1")
+    .replace(/(\d+)\s*кредитов/gi, "скидка $1 в Hapstore")
+    .replace(/кредитов/gi, "в Hapstore");
 }

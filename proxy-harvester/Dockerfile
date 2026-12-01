@@ -6,7 +6,7 @@
 # JavaScript means the runtime image needs no build tooling at all.
 
 # ---------- build stage ----------
-FROM node:24-slim AS builder
+FROM node:22-slim AS builder
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ COPY src ./src
 RUN npm run build
 
 # ---------- runtime stage ----------
-FROM node:24-slim AS runner
+FROM node:22-slim AS runner
 
 WORKDIR /app
 
@@ -27,7 +27,7 @@ ENV NODE_ENV=production
 ENV PROXY_DATA_DIR=/app/data
 
 # CA certificates: every probe is an HTTPS request to api.telegram.org, and
-# node:24-slim ships without a trust store. Without this the harvester would
+# node:22-slim ships without a trust store. Without this the harvester would
 # reject every proxy with UNABLE_TO_VERIFY_LEAF_SIGNATURE and report an empty
 # list — indistinguishable from "no working proxies exist".
 RUN apt-get update \
