@@ -343,7 +343,7 @@ describe("gameplay", () => {
       await fetch(`${URL}/api/admin/bot-approve-turn`, {
         method: "POST",
         headers: internalHeaders,
-        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
       });
       // A malicious client tries to force the final cell.
       socket!.emit("roll:request", player.id, 64);
@@ -388,7 +388,7 @@ describe("gameplay", () => {
     await fetch(`${URL}/api/admin/bot-approve-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
     });
     await wait(300);
 
@@ -440,7 +440,7 @@ describe("gameplay", () => {
     await fetch(`${URL}/api/admin/bot-approve-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: roller.id, admin: "@admin", confirmBonusUse: true }),
+      body: JSON.stringify({ playerId: roller.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
     });
     await wait(300);
 
@@ -916,7 +916,7 @@ describe("batch turn approval", () => {
       body: JSON.stringify({
         playerId,
         admin: "@admin",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         ...(turns === undefined ? {} : { turns }),
       }),
     });
@@ -1333,7 +1333,7 @@ describe("roll reports reach the administrator", () => {
     await fetch(`${RP_URL}/api/admin/bot-approve-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId, admin: "@admin", confirmBonusUse: true, turns }),
+      body: JSON.stringify({ playerId, admin: "@admin", confirmBonusUse: true, manualGrant: true, turns }),
     });
     await wait(250);
   }
@@ -1883,7 +1883,7 @@ describe("last-seen stamp drives token visibility", () => {
       body: JSON.stringify({
         playerId: player.id,
         admin: "@admin",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         turns: 1,
       }),
     });
@@ -2121,7 +2121,7 @@ describe("live updates reach open clients", () => {
       body: JSON.stringify({
         playerId: roller.id,
         admin: "@admin",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         turns: 1,
       }),
     });
@@ -2436,7 +2436,7 @@ describe("pending summary for the admin", () => {
       body: JSON.stringify({
         playerId: player.id,
         admin: "@admin",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         turns: 3,
       }),
     });
@@ -2463,7 +2463,7 @@ describe("pending summary for the admin", () => {
         body: JSON.stringify({
           playerId: player.id,
           admin: "@admin",
-          confirmBonusUse: true,
+          confirmBonusUse: true, manualGrant: true,
           turns: 10,
         }),
       });
@@ -2696,7 +2696,7 @@ describe("player aliases hide real handles", () => {
       body: JSON.stringify({
         playerId: alice.id,
         admin: "@admin",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         turns: 1,
       }),
     });
@@ -3119,7 +3119,7 @@ describe("players are never told about each other", () => {
         body: JSON.stringify({
           playerId: player.id,
           admin: "@admin",
-          confirmBonusUse: true,
+          confirmBonusUse: true, manualGrant: true,
           turns: 10,
         }),
       });
@@ -3309,11 +3309,13 @@ describe("approval cannot be granted twice", () => {
     sock.emit("player:request_turn", 2);
     await wait(400);
 
-    const first = await pressApproveButton(player.id, 2);
+    const requestId = (await playerOf(player.id)).turnRequestId;
+    expect(requestId).toMatch(/^rq_[a-f0-9]{24}$/);
+    const first = await pressApproveButton(requestId, 2);
     expect(first.status).toBe(200);
     expect((await playerOf(player.id)).turnsApproved).toBe(2);
 
-    const second = await pressApproveButton(player.id, 2);
+    const second = await pressApproveButton(requestId, 2);
     expect(second.status).toBe(410);
     expect((await second.json()).alreadyHandled).toBe(true);
 
@@ -3332,6 +3334,8 @@ describe("approval cannot be granted twice", () => {
     sock.emit("player:request_turn", 1);
     await wait(400);
 
+    const requestId = (await playerOf(player.id)).turnRequestId;
+
     // Одобряем из админки, как это делает админ на экране.
     const admin = io(AP_URL, {
       transports: ["websocket"],
@@ -3347,12 +3351,52 @@ describe("approval cannot be granted twice", () => {
     expect((await playerOf(player.id)).turnsApproved).toBe(3);
 
     // Теперь админ по привычке жмёт кнопку в Telegram.
-    const press = await pressApproveButton(player.id, 3);
+    const press = await pressApproveButton(requestId, 3);
     expect(press.status).toBe(410);
 
     // Ходов не стало шесть.
     expect((await playerOf(player.id)).turnsApproved).toBe(3);
     sock.close();
+  }, 30_000);
+
+  it("refuses an older request after a new request was created", async () => {
+    const player = await newPlayer("@stale_request_id");
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("player:request_turn", 1);
+      await wait(400);
+      const oldId = (await playerOf(player.id)).turnRequestId;
+      sock.emit("player:request_turn", 3);
+      await wait(400);
+      const newId = (await playerOf(player.id)).turnRequestId;
+      expect(newId).not.toBe(oldId);
+      expect((await pressApproveButton(oldId, 5)).status).toBe(410);
+      expect((await playerOf(player.id)).purchaseCount || 0).toBe(0);
+      expect((await pressApproveButton(newId, 3)).status).toBe(200);
+      const after = await playerOf(player.id);
+      expect(after.purchaseCount).toBe(3);
+      expect(after.turnsApproved).toBe(3);
+      const inventory = [...(after.inventory || [])];
+      expect((await pressApproveButton(newId, 5)).status).toBe(410);
+      const repeated = await playerOf(player.id);
+      expect(repeated.inventory || []).toEqual(inventory);
+      expect(repeated.purchaseCount).toBe(3);
+    } finally {
+      sock.close();
+    }
+  }, 30_000);
+
+  it("refuses legacy bonus callback without an explicit manual grant", async () => {
+    const player = await newPlayer("@stale_bonus_click");
+    const res = await fetch(`${AP_URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@boss", confirmBonusUse: true, turns: 5 }),
+    });
+    expect(res.status).toBe(410);
+    const after = await playerOf(player.id);
+    expect(after.turnsApproved || 0).toBe(0);
+    expect(after.purchaseCount || 0).toBe(0);
   }, 30_000);
 
   it("clears the buttons on the Telegram message when the turn is approved elsewhere", async () => {
@@ -3395,11 +3439,12 @@ describe("approval cannot be granted twice", () => {
     sock.emit("player:request_turn", 2);
     await wait(400);
     expect((await playerOf(player.id)).turnRequested).toBe(true);
+    const requestId = (await playerOf(player.id)).turnRequestId;
 
     const res = await fetch(`${AP_URL}/api/admin/bot-reject-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: player.id, admin: "@boss" }),
+      body: JSON.stringify({ playerId: requestId, admin: "@boss" }),
     });
     expect(res.status).toBe(200);
 
@@ -3415,17 +3460,18 @@ describe("approval cannot be granted twice", () => {
     sock.emit("player:request_turn", 1);
     await wait(400);
 
+    const requestId = (await playerOf(player.id)).turnRequestId;
     const first = await fetch(`${AP_URL}/api/admin/bot-reject-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: player.id, admin: "@boss" }),
+      body: JSON.stringify({ playerId: requestId, admin: "@boss" }),
     });
     expect(first.status).toBe(200);
 
     const second = await fetch(`${AP_URL}/api/admin/bot-reject-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: player.id, admin: "@boss" }),
+      body: JSON.stringify({ playerId: requestId, admin: "@boss" }),
     });
     expect(second.status).toBe(410);
     sock.close();
@@ -3446,12 +3492,13 @@ describe("approval cannot be granted twice", () => {
       body: JSON.stringify({
         playerId: player.id,
         admin: "@boss",
-        confirmBonusUse: true,
+        confirmBonusUse: true, manualGrant: true,
         turns: 2,
       }),
     });
     expect(res.status).toBe(200);
     expect((await playerOf(player.id)).turnsApproved).toBe(2);
+    expect((await playerOf(player.id)).purchaseCount || 0).toBe(0);
   }, 30_000);
 
   it("still lets the admin console grant a turn with no request", async () => {
@@ -3668,7 +3715,7 @@ describe("результат хода сообщается игроку", () => 
       await fetch(`${URL}/api/admin/bot-approve-turn`, {
         method: "POST",
         headers: internalHeaders,
-        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
       });
       socket!.emit("roll:request");
       await wait(400);
@@ -3722,7 +3769,7 @@ describe("результат хода сообщается игроку", () => 
     await fetch(`${URL}/api/admin/bot-approve-turn`, {
       method: "POST",
       headers: internalHeaders,
-      body: JSON.stringify({ playerId: actor.id, admin: "@admin", confirmBonusUse: true }),
+      body: JSON.stringify({ playerId: actor.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
     });
     actorConn.socket!.emit("roll:request");
     await wait(800);
