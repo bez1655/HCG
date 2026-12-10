@@ -1,3 +1,4 @@
+import { logsForPlayers } from "./src/game/publicLog.server";
 import fs from "fs";
 import express from "express";
 import http from "http";
@@ -324,33 +325,6 @@ function attachRpgAndMaybeEncounter(
 
 function shownName(player: { alias?: string; name?: string }): string {
   return publicName(player);
-}
-
-/**
- * Журнал читают игроки. Хендл администратора туда не должен попадать:
- * иначе любой участник узнает личный Telegram организатора.
- */
-function maskAdminIdentityInLog(message: string): string {
-  return message
-    .replace(/через Telegram Bot\s+@?[A-Za-z0-9_]+/gi, "администратором")
-    .replace(/одобрено в Telegram:\s+@?[A-Za-z0-9_]+/gi, "одобрено администратором")
-    .replace(/\s*\(@[A-Za-z0-9_]{3,32}\)/g, "")
-    .replace(/\s*\(через Telegram Bot [^)]+\)/gi, "");
-}
-
-function logsForPlayers(logs: GameLog[]): GameLog[] {
-  // Prize logs and administrative operations remain in the admin journal.
-  return logs
-    .filter(
-      (l) =>
-        !/^(bonus_|win_|drop_|rpg_)/.test(l.id) &&
-        !/приз|бонус|купон|HAP-|кристалл|скидк/i.test(l.message) &&
-        l.type !== "admin"
-    )
-    .map((l) => ({
-      ...l,
-      message: maskAdminIdentityInLog(l.message).replace(/@[A-Za-z0-9_]{3,32}/g, "игрок"),
-    }));
 }
 
 /** Игроки, названные администратором в сообщении чата. */
@@ -3960,9 +3934,11 @@ async function start() {
               isDropBoxCell(outcome.finalCell),
           };
 
+          const publicRollMessage = `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.`;
           addLog({
             id: "roll_" + Date.now(),
-            message: `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.${bonusText ? " " + bonusText : ""}`,
+            message: publicRollMessage + (bonusText ? " " + bonusText : ""),
+            publicRollMessage,
             timestamp: new Date().toLocaleTimeString(),
             type: "roll",
           });
