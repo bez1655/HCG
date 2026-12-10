@@ -26,11 +26,9 @@ import {
   Gift,
   Search,
   Award,
-  Menu,
   BookOpen,
   HelpCircle,
   Shield,
-  Clock,
   Zap,
   LayoutGrid,
   Trophy,
@@ -44,14 +42,13 @@ import PlayerToken from "./PlayerToken";
 import PlayerStatusBadge from "./PlayerStatusBadge";
 import PlayerAvatarWithBadges from "./PlayerAvatarWithBadges";
 import PlayerAchievementBadges from "./PlayerAchievementBadges";
-import CellParticleEffect, { CellBurst } from "./CellParticleEffect";
+import type { CellBurst } from "./CellParticleEffect";
 import ActiveTurnIndicator from "./ActiveTurnIndicator";
 import StatsSidebar from "./StatsSidebar";
 import LapMedal, { getConfirmedLaps } from "./LapMedal";
 import { turnsLeft, pluralizeTurns, DROP_BOX_CELL_IDS } from "../game/rules";
 import { isTokenVisible } from "../game/presence";
 import { describeEffect } from "../game/cellGuide";
-import { getLoyaltyDiscountPercent, RANK_LABEL } from "../game/loyalty";
 import { CLASS_LABEL } from "../game/encounters";
 import PlayerCabinet from "./PlayerCabinet";
 import InventoryBar from "./InventoryBar";
@@ -118,11 +115,13 @@ export default function BoardView({
   const boardVideoRef = useRef<HTMLVideoElement | null>(null);
   // Счётчик бросков: служит key для DiceRoll, чтобы каждый бросок начинался
   // с чистого компонента, а не с доигравшего предыдущего.
-  const rollSessionRef = useRef(0);
+  const [rollSession, setRollSession] = useState(0);
   // Актуальный колбэк завершения. Через ref, чтобы эффекты не зависели от
   // функции, которую родитель пересоздаёт на каждом рендере.
   const doneRef = useRef(onRollAnimationDone);
-  doneRef.current = onRollAnimationDone;
+  useEffect(() => {
+    doneRef.current = onRollAnimationDone;
+  }, [onRollAnimationDone]);
   const [rolledNumber, setRolledNumber] = useState<number | null>(null);
   const [_pulseKey, setPulseKey] = useState(0);
   const [_showHud, setShowHud] = useState(false);
@@ -198,6 +197,11 @@ export default function BoardView({
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const [boardElement, setBoardElement] = useState<HTMLDivElement | null>(null);
+  const bindBoard = React.useCallback((element: HTMLDivElement | null) => {
+    boardRef.current = element;
+    setBoardElement(element);
+  }, []);
 
   // Cell Particle Burst Effect State & Trigger
   const [cellBursts, setCellBursts] = useState<CellBurst[]>([]);
@@ -346,15 +350,6 @@ export default function BoardView({
   const hasApprovedTurn = myTurnsLeft > 0;
   const isMyTurn = !!(hasApprovedTurn || me?.role === "admin");
 
-  const activeTurnPlayer = gameState.players.find((p) => turnsLeft(p) > 0);
-  const getTurnStatusText = () => {
-    if (hasApprovedTurn) {
-      return myTurnsLeft > 1 ? `ВАШИ ХОДЫ: ${myTurnsLeft}` : "ВАШ ХОД";
-    }
-    if (activeTurnPlayer) return `ХОД: ${activeTurnPlayer.name.toUpperCase()}`;
-    return "ВРЕМЯ ХОДА";
-  };
-
   /*
    * Обратный отсчёт удалён вместе с ограничением по времени.
    *
@@ -381,7 +376,7 @@ export default function BoardView({
   // Start the 3D animation as soon as the server result arrives.
   useEffect(() => {
     if (pendingRoll !== null) {
-      rollSessionRef.current += 1;
+      setRollSession((session) => session + 1);
       setIsRolling(true);
     } else {
       setIsRolling(false);
@@ -517,7 +512,7 @@ export default function BoardView({
       */}
       {isRolling && pendingRoll !== null && (
         <DiceRoll
-          key={rollSessionRef.current}
+          key={rollSession}
           result={pendingRoll}
           onDone={(value) => {
             setIsRolling(false);
@@ -1169,7 +1164,7 @@ export default function BoardView({
         <div className="relative h-full w-full max-w-[56.25vh] bg-[#050811] shadow-[0_0_80px_rgba(0,0,0,0.9)] flex-shrink-0 overflow-hidden">
           {/* Игровая карта 9:16: приподнята так, чтобы нижняя часть поля (клетка 0 СТАРТ) не перекрывалась кнопкой броска */}
           <div
-            ref={boardRef}
+            ref={bindBoard}
             onClick={handleBoardClick}
             className="board-container absolute top-0 left-0 right-0 bottom-[58px] aspect-[9/16] max-w-[calc((100vh-58px)*9/16)] mx-auto overflow-hidden select-none"
           >
@@ -1373,7 +1368,7 @@ export default function BoardView({
                   getCellColor={getCellColor}
                   calibrationMode={isCalibrationActive}
                   isDropBox={DROP_BOX_CELL_IDS.includes(cell.id)}
-                  boardElement={boardRef.current}
+                  boardElement={boardElement}
                   onCalibrateMove={(cellId, x, y) => {
                     setLiveDragMap((prev) => ({ ...prev, [cellId]: { x, y } }));
                   }}
@@ -2016,7 +2011,9 @@ export default function BoardView({
                         setEcoMode(nextState);
                         try {
                           localStorage.setItem("hcg_eco_mode", String(nextState));
-                        } catch {}
+                        } catch {
+                          // Storage may be disabled in Telegram WebView; the current mode remains active.
+                        }
                       }}
                       className={`relative w-11 h-6 rounded-full p-1 transition-colors duration-300 cursor-pointer ${
                         ecoMode

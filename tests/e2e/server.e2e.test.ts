@@ -20,6 +20,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import type { Player } from "../../src/types";
+import { INIT_DATA_MAX_AGE_MS } from "../../src/telegram/initData";
 
 const PORT = 4950 + Math.floor(Math.random() * 40);
 const URL = `http://127.0.0.1:${PORT}`;
@@ -37,6 +39,31 @@ const internalHeaders = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function resolvePendingEvents(socket: Socket, read: () => Promise<Player>) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const player = await read();
+    if (player.pendingDropBox) {
+      socket.emit("dropbox:pick", { boxIndex: 0 });
+    } else if (player.pendingEncounter && !player.pendingEncounter.resolved) {
+      const session = player.pendingEncounter;
+      const choiceId =
+        session.type === "boss"
+          ? "fight"
+          : session.type === "quest"
+            ? session.quest?.choices[0]?.id
+            : "leave";
+      expect(choiceId).toBeTruthy();
+      socket.emit("encounter:choose", { choiceId });
+    } else {
+      return;
+    }
+    await wait(150);
+  }
+  const after = await read();
+  expect(after.pendingDropBox).toBeFalsy();
+  expect(!after.pendingEncounter || after.pendingEncounter.resolved).toBe(true);
+}
 
 function signToken(sub: string, role: "admin" | "player"): string {
   const body = Buffer.from(
@@ -125,6 +152,7 @@ beforeAll(async () => {
       // A token is required for /api/telegram/auth to verify initData at
       // all. It is a fake: no outbound call is made on the paths tested here.
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_API_ROOT: "http://127.0.0.1:1",
       TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
       LOG_LEVEL: "silent",
     },
@@ -263,10 +291,13 @@ describe("input validation", () => {
 
 describe("privacy", () => {
   it("omits personal Telegram identifiers from the public state", async () => {
-    const state = await getState();
+    const state = await fetch(`${URL}/api/state`).then((r) => r.json());
+    expect(state.players.length).toBeGreaterThan(0);
     for (const p of state.players) {
       expect(p.telegramId).toBeUndefined();
       expect(p.telegramUsername).toBeUndefined();
+      expect(p.name).not.toContain("@");
+      expect(p.id).toMatch(/^public_[a-f0-9]{24}$/);
     }
   });
 });
@@ -369,7 +400,16 @@ describe("gameplay", () => {
      * возвращалось, не отправив roll:request. Кубик не появлялся — со
      * стороны это выглядит как сломанная анимация, хотя ломался вход в неё.
      */
-    const player = (await getState()).players[0];
+    const register = await fetch(`${URL}/api/admin/bot-approve-registration`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ username: "@roll_button_fixture", admin: "@admin", deliverBy: "bot" }),
+    });
+    expect(register.ok).toBe(true);
+    const player = (await getState()).players.find(
+      (p: Player) => p.name === "@roll_button_fixture"
+    );
+    expect(player).toBeTruthy();
 
     /*
      * Сначала закрываем ход администратором.
@@ -762,7 +802,10 @@ describe("password-free entry from Telegram", () => {
     // on the handle alone would lock the player out of their own account.
     const r = await tgAuth(signInitData({ id: TG_ID, username: "totally_new_handle" }));
     expect(r.status).toBe(200);
-    expect((await r.json()).name).toBe(HANDLE);
+    const body = await r.json();
+    expect(body.name).toBe("@totally_new_handle");
+    const persisted = (await getAdminState()).players.find((p: Player) => p.telegramId === TG_ID);
+    expect(body.id).toBe(persisted.id);
   });
 
   it("rejects initData signed with somebody else's bot token", async () => {
@@ -778,7 +821,7 @@ describe("password-free entry from Telegram", () => {
   });
 
   it("rejects a stale payload", async () => {
-    const old = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
+    const old = Math.floor((Date.now() - INIT_DATA_MAX_AGE_MS - 60_000) / 1000);
     expect((await tgAuth(signInitData({ id: TG_ID }, BOT_TOKEN, old))).status).toBe(403);
   });
 
@@ -951,6 +994,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 3; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -972,6 +1016,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 4; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -989,15 +1034,23 @@ describe("batch turn approval", () => {
     const { socket } = await connect(signToken(player.id, "player"));
     socket!.on("error", () => {});
 
-    socket!.emit("roll:request");
-    await wait(600);
-    expect((await playerIn(player.id)).turnsApproved).toBe(2);
+    try {
+      socket!.emit("roll:request");
+      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(2);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
 
-    socket!.emit("roll:request");
-    await wait(600);
-    expect((await playerIn(player.id)).turnsApproved).toBe(1);
-
-    socket!.close();
+      // Start both rolls where no die face grants an extra roll.
+      const move = await fetch(`${URL}/api/admin/set-player-cell`, {
+        method: "POST",
+        headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+        body: JSON.stringify({ playerId: player.id, cell: 0 }),
+      });
+      expect(move.ok).toBe(true);
+      socket!.emit("roll:request");
+      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(1);
+    } finally {
+      socket!.close();
+    }
   }, 25_000);
 
   it("defaults to a single roll when no count is given", async () => {
@@ -1140,6 +1193,7 @@ describe("batch turn approval", () => {
       for (let i = 1; i <= 10; i++) {
         socket!.emit("roll:request");
         await wait(420);
+        await resolvePendingEvents(socket!, () => playerIn(player.id));
         const now = await playerIn(player.id);
         if (!prizeAtRoll && now.activeBonus) prizeAtRoll = i;
       }
@@ -1473,6 +1527,7 @@ describe("roll reports reach the administrator", () => {
       for (let guard = 0; guard < 20 && left > 0; guard++) {
         sock.emit("roll:request");
         await wait(420);
+        await resolvePendingEvents(sock, () => playerIn2(player.id));
         left = (await playerIn2(player.id)).turnsApproved ?? 0;
       }
       await wait(700);
@@ -1507,6 +1562,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
     await wait(700);
@@ -1527,6 +1583,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       rolled += 1;
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
@@ -1679,6 +1736,7 @@ describe("approved turns never expire", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: EX_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
         LOG_LEVEL: "silent",
       },
@@ -1815,6 +1873,7 @@ describe("last-seen stamp drives token visibility", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: LS_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@ls_boss",
         LOG_LEVEL: "silent",
       },
@@ -2013,6 +2072,7 @@ describe("live updates reach open clients", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: LV_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@live_boss",
         LOG_LEVEL: "silent",
       },
@@ -2201,6 +2261,7 @@ describe("players export", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: EX2_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@export_boss",
         LOG_LEVEL: "silent",
       },
@@ -2354,6 +2415,7 @@ describe("pending summary for the admin", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: SM_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@summary_boss",
         LOG_LEVEL: "silent",
       },
@@ -3582,6 +3644,7 @@ describe("upgrade from a pre-batch state file", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: UP_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
         LOG_LEVEL: "silent",
       },

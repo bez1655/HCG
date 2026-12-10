@@ -1117,7 +1117,7 @@ bot.command("update", adminManager.middleware(), async (ctx) => {
   const custom = ctx.message.text.replace(/^\/update(@\S+)?\s*/i, "").trim();
   const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
 
-  let serverBuild = "";
+  let serverBuild: string;
   try {
     const h = await internalFetch("/healthz");
     const hd = (await h.json()) as { build?: string };
