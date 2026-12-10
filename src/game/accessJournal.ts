@@ -442,7 +442,7 @@ function summarizeAccounts(accEntries: AccessEntry[]): AccountSummary[] {
   const map = new Map<string, AccountSummary>();
 
   for (const e of accEntries) {
-    let key = "";
+    let key: string;
     if (e.telegramId) key = `tg:${e.telegramId}`;
     else if (e.username) key = normaliseHandle(e.username);
     else if (e.playerId) key = `player:${e.playerId}`;
