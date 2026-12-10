@@ -4407,31 +4407,30 @@ async function start() {
         socket.emit("error", "Игрок не найден.");
         return;
       }
-      {
-        const oldCell = p.cell;
-        p.cell = Math.min(64, Math.max(0, Math.floor(Number(updated.cell))));
-        Object.assign(p, appearance);
-        if (updated.name) p.name = updated.name;
-
-        addLog({
+      const oldCell = p.cell;
+      const cell = Math.min(64, Math.max(0, Math.floor(Number(updated.cell))));
+      const patch = { cell, ...appearance, ...(updated.name ? { name: updated.name } : {}) };
+      if (
+        !persistPlayerEdit(p, patch, {
           id: "admin_upd_" + Date.now(),
-          message: `🛠️ Админ изменил параметры ${shownName(p)}: Клетка: ${oldCell} ➔ ${p.cell}.`,
-          timestamp: new Date().toLocaleString("ru-RU"),
+          message: `🛠️ Админ изменил параметры ${shownName(p)}: Клетка: ${oldCell} ➔ ${cell}.`,
+          timestamp: new Date().toLocaleTimeString("ru-RU"),
           type: "admin",
-        });
-        if (oldCell !== p.cell) {
-          recordPlayerMove(p, {
-            kind: "admin",
-            fromCell: oldCell,
-            toCell: p.cell,
-            steps: null,
-            note: "админ переставил фишку",
-          });
-        }
-
-        saveState();
-        broadcastState();
+        })
+      ) {
+        socket.emit("error", "Не удалось записать изменения. Повторите попытку.");
+        return;
       }
+      if (oldCell !== cell) {
+        recordPlayerMove(p, {
+          kind: "admin",
+          fromCell: oldCell,
+          toCell: cell,
+          steps: null,
+          note: "админ переставил фишку",
+        });
+      }
+      broadcastState();
     });
 
     // Admin manual register player
@@ -4797,12 +4796,13 @@ async function start() {
         return;
       }
       let changed = false;
+      const next = { ...p };
 
       // 1. Аватар героя
       if (typeof data.avatar === "string") {
         const cleanAvatar = data.avatar.split("?")[0];
         if (/^\/avatars\/(m|f)_[1-5]\.svg$/.test(cleanAvatar) || cleanAvatar.startsWith("http")) {
-          p.avatar = data.avatar;
+          next.avatar = data.avatar;
           changed = true;
         }
       }
@@ -4813,11 +4813,11 @@ async function start() {
         ["picker", "courier", "clerk", "analyst"].includes(data.characterClass) &&
         p.characterClass !== data.characterClass
       ) {
-        ensurePlayerRpg(p);
-        p.characterClass = data.characterClass as any;
-        const baseStats = CLASS_STATS[p.characterClass!] || { str: 2, int: 2, lck: 2 };
-        const lvlBonus = Math.max(0, (p.characterLevel || 1) - 1);
-        p.characterStats = {
+        ensurePlayerRpg(next);
+        next.characterClass = data.characterClass as Player["characterClass"];
+        const baseStats = CLASS_STATS[next.characterClass!] || { str: 2, int: 2, lck: 2 };
+        const lvlBonus = Math.max(0, (next.characterLevel || 1) - 1);
+        next.characterStats = {
           str: baseStats.str + lvlBonus,
           int: baseStats.int + lvlBonus,
           lck: baseStats.lck + lvlBonus,
@@ -4830,19 +4830,23 @@ async function start() {
         (appearance.chipImage !== undefined && appearance.chipImage !== p.chipImage) ||
         (appearance.color !== undefined && appearance.color !== p.color)
       ) {
-        Object.assign(p, appearance);
+        Object.assign(next, appearance);
         changed = true;
       }
 
       if (changed) {
-        const classTitle = CLASS_LABEL[p.characterClass || "picker"] || "Герой";
-        addLog({
-          id: "hero_" + Date.now(),
-          message: `⚡ Игрок ${shownName(p)} обновил профиль героя: класс [${classTitle}], Ур. ${p.characterLevel || 1}!`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-        saveState();
+        const classTitle = CLASS_LABEL[next.characterClass || "picker"] || "Герой";
+        if (
+          !persistPlayerEdit(p, next, {
+            id: "hero_" + Date.now(),
+            message: `⚡ Игрок ${shownName(next)} обновил профиль героя: класс [${classTitle}], Ур. ${next.characterLevel || 1}!`,
+            timestamp: new Date().toLocaleTimeString(),
+            type: "system",
+          })
+        ) {
+          socket.emit("error", "Не удалось записать профиль. Повторите попытку.");
+          return;
+        }
         broadcastSlices("players", "logs");
       }
     });

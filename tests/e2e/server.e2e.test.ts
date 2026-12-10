@@ -3546,7 +3546,7 @@ describe("upgrade from a pre-batch state file", () => {
             chipImage: "/chips/chip_13.png?v=31",
             characterClass: "analyst",
             characterLevel: 3,
-            characterXp: 144,
+            characterExp: 144,
             characterStats: { str: 4, int: 9, lck: 5 },
             isOnline: false,
             lastRoll: null,
@@ -3700,7 +3700,7 @@ describe("upgrade from a pre-batch state file", () => {
         turnsApproved: before.turnsApproved,
         characterClass: before.characterClass,
         characterLevel: before.characterLevel,
-        characterXp: before.characterXp,
+        characterExp: before.characterExp,
         characterStats: before.characterStats,
       });
       const skinLogs = (state: any) =>
@@ -3709,6 +3709,24 @@ describe("upgrade from a pre-batch state file", () => {
       expect(committed).toBe(1);
       expect((await sock.timeout(3000).emitWithAck("player:update_skin", change)).ok).toBe(true);
       expect(skinLogs(disk())).toBe(committed);
+      const edit = (body: Record<string, unknown>) =>
+        fetch(`${UP_URL}/api/admin/set-player-cell`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${signToken("admin_user", "admin")}`,
+          },
+          body: JSON.stringify({ playerId: id, cell: before.cell, ...body }),
+        });
+      expect((await edit({ chipImage: "/chips/chip_14.svg", color: "red" })).status).toBe(400);
+      expect(getPlayer(disk()).chipImage).toBe(change.chipImage);
+      expect((await edit({ chipImage: "/chips/chip_14.svg", color: "#222aaa" })).status).toBe(200);
+      expect(getPlayer(disk())).toMatchObject({
+        chipImage: "/chips/chip_14.svg",
+        color: "#222aaa",
+        characterExp: 144,
+        cell: before.cell,
+      });
     } finally {
       sock.close();
     }
