@@ -886,22 +886,20 @@ function recordPlayerMove(
     if (err) log.error("Could not append player move", errorContext(err));
   });
 
-  const who = player.alias
-    ? `<b>${escapeHtml(player.alias)}</b> (${escapeHtml(player.name)})`
-    : `<b>${escapeHtml(player.name)}</b>`;
+  // A group audience must not see real Telegram handles, prize details or coupons.
+  const who = `<b>${escapeHtml(player.alias || "Игрок")}</b>`;
   let line = `📜 ${who}`;
   if (move.kind === "roll") {
     const from = move.fromCell != null ? `${move.fromCell} ➔ ` : "";
     line += `\n🎲 ${from}<b>${move.toCell ?? "?"}</b> · кубик ${move.steps ?? "?"}`;
-    if (move.note) line += `\n<i>${escapeHtml(move.note)}</i>`;
   } else if (move.kind === "admin") {
     line += `\n🛠️ админ: ${move.fromCell} ➔ <b>${move.toCell}</b>`;
   } else if (move.kind === "restart") {
     line += `\n🔄 новый круг с клетки ${move.fromCell ?? "?"} на 0`;
   } else if (move.kind === "skip") {
-    line += `\n⏳ пропуск хода`;
+    line += "\n⏳ пропуск хода";
   } else {
-    line += `\n${escapeHtml(move.note || move.kind)}`;
+    return;
   }
   void sendGroupMessage(line);
 }

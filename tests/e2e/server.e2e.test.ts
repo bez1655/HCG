@@ -3757,97 +3757,82 @@ describe("результат хода сообщается игроку", () => 
    * столько раз и пришёл результат.
    */
   /** Гарантированно получить игрока: тест не должен зависеть от соседей. */
-  async function ensurePlayer(name: string): Promise<any> {
-    const existing = (await getState()).players;
-    if (existing.length > 0) return existing[0];
-    const admin = await connect(signToken("admin_user", "admin"));
-    admin.socket!.emit("admin:register_player", { name, color: "#00FFAA" });
-    await wait(700);
-    admin.socket!.close();
-    return (await getState()).players[0];
+  async function registerFixture(name: string): Promise<Player> {
+    const response = await fetch(`${URL}/api/admin/bot-approve-registration`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ username: name, admin: "@admin", deliverBy: "bot" }),
+    });
+    expect(response.ok).toBe(true);
+    const player = (await getAdminState()).players.find((p: Player) => p.name === name);
+    expect(player).toBeTruthy();
+    return player;
+  }
+
+  async function approveAndRollFromStart(player: Player, socket: Socket) {
+    await resolvePendingEvents(socket, async () =>
+      (await getAdminState()).players.find((p: Player) => p.id === player.id)
+    );
+    const moved = await fetch(`${URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 0 }),
+    });
+    expect(moved.ok).toBe(true);
+    const approval = await fetch(`${URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+    });
+    expect(approval.ok).toBe(true);
+    socket.emit("roll:request");
   }
 
   it("присылает turn:outcome после КАЖДОГО броска, включая обычные клетки", async () => {
-    const player = await ensurePlayer("@outcome_actor");
-    expect(player).toBeTruthy();
+    const player = await registerFixture("@outcome_actor");
     const { socket } = await connect(signToken(player.id, "player"));
-
-    const outcomes: any[] = [];
+    const outcomes: Array<{ title: string; body: string; tone: string; footer: string }> = [];
     const rolls: number[] = [];
-    socket!.on("turn:outcome", (d: any) => outcomes.push(d));
-    socket!.on("roll:result", (d: { steps: number }) => rolls.push(d.steps));
-    socket!.on("error", () => {});
-
-    const ROLLS = 5;
-    for (let i = 0; i < ROLLS; i++) {
-      await fetch(`${URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+    socket!.on("turn:outcome", (outcome) => outcomes.push(outcome));
+    socket!.on("roll:result", (result: { steps: number }) => rolls.push(result.steps));
+    try {
+      for (let i = 1; i <= 5; i++) {
+        await approveAndRollFromStart(player, socket!);
+        await expect.poll(() => outcomes.length).toBe(i);
+        await expect.poll(() => rolls.length).toBe(i);
+      }
+      outcomes.forEach((outcome, i) => {
+        expect(outcome.title).toBe(`ВЫПАЛО ${rolls[i]}`);
+        expect(rolls[i]).toBeGreaterThanOrEqual(1);
+        expect(rolls[i]).toBeLessThanOrEqual(6);
+        expect(outcome.body.length).toBeGreaterThan(10);
+        expect(["good", "bad", "neutral"]).toContain(outcome.tone);
+        expect(outcome.footer.length).toBeGreaterThan(0);
       });
-      socket!.emit("roll:request");
-      await wait(400);
-    }
-    await wait(400);
-    socket!.close();
-
-    // Ключевое утверждение: результатов ровно столько же, сколько бросков.
-    expect(rolls.length).toBeGreaterThan(0);
-    expect(outcomes.length).toBe(rolls.length);
-
-    for (const o of outcomes) {
-      expect(typeof o.title).toBe("string");
-      expect(o.title).toMatch(/^ВЫПАЛО [1-6]$/);
-      // Пустого описания не бывает — молчание читается как сбой.
-      expect(o.body.length).toBeGreaterThan(10);
-      expect(["good", "bad", "neutral"]).toContain(o.tone);
-      expect(typeof o.footer).toBe("string");
-      expect(o.footer.length).toBeGreaterThan(0);
+    } finally {
+      socket?.close();
     }
   }, 30_000);
 
   it("не отдаёт результат чужого хода", async () => {
-    await ensurePlayer("@outcome_actor");
-    if ((await getState()).players.length < 2) {
-      // Второй игрок нужен для проверки адресности.
-      const admin = await connect(signToken("admin_user", "admin"));
-      admin.socket!.emit("admin:register_player", {
-        name: "@outcome_spy",
-        color: "#FF0000",
-      });
-      await wait(700);
-      admin.socket!.close();
-    }
-
-    const fresh = await getState();
-    expect(fresh.players.length).toBeGreaterThanOrEqual(2);
-    const actor = fresh.players[0];
-    const spy = fresh.players[1];
-
+    const actor = await registerFixture("@outcome_private_actor");
+    const observer = await registerFixture("@outcome_private_observer");
+    expect(actor.id).not.toBe(observer.id);
     const actorConn = await connect(signToken(actor.id, "player"));
-    const spyConn = await connect(signToken(spy.id, "player"));
-
-    const mine: any[] = [];
-    const theirs: any[] = [];
-    actorConn.socket!.on("turn:outcome", (d: any) => mine.push(d));
-    spyConn.socket!.on("turn:outcome", (d: any) => theirs.push(d));
-    actorConn.socket!.on("error", () => {});
-    spyConn.socket!.on("error", () => {});
-
-    await fetch(`${URL}/api/admin/bot-approve-turn`, {
-      method: "POST",
-      headers: internalHeaders,
-      body: JSON.stringify({ playerId: actor.id, admin: "@admin", confirmBonusUse: true }),
-    });
-    actorConn.socket!.emit("roll:request");
-    await wait(800);
-
-    actorConn.socket!.close();
-    spyConn.socket!.close();
-
-    expect(mine.length).toBe(1);
-    // Соседний игрок не должен знать ни выпавшего числа, ни приза.
-    expect(theirs.length).toBe(0);
+    const observerConn = await connect(signToken(observer.id, "player"));
+    const mine: unknown[] = [];
+    const theirs: unknown[] = [];
+    actorConn.socket!.on("turn:outcome", (outcome) => mine.push(outcome));
+    observerConn.socket!.on("turn:outcome", (outcome) => theirs.push(outcome));
+    try {
+      await approveAndRollFromStart(actor, actorConn.socket!);
+      await expect.poll(() => mine.length).toBe(1);
+      await wait(300);
+      expect(theirs).toEqual([]);
+    } finally {
+      actorConn.socket?.close();
+      observerConn.socket?.close();
+    }
   }, 30_000);
 });
 
