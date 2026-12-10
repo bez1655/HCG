@@ -311,7 +311,7 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
           */}
           {CYBERPUNK_COLORS.map((color, idx) => {
             const isSelected = selectedColor === color.hex;
-            const leftPct = TOKEN_FRAME_CENTERS_X[idx] ?? (23.44 + idx * 13.3);
+            const leftPct = TOKEN_FRAME_CENTERS_X[idx] ?? 23.44 + idx * 13.3;
             return (
               <button
                 key={color.hex}
@@ -332,7 +332,9 @@ export default function LoginScreen({ backgroundUrl, notice, onLogin }: LoginScr
                 {/* Outer glowing halo ring when selected */}
                 <div
                   className={`absolute inset-[-5px] rounded-full transition-all duration-300 ${
-                    isSelected ? "opacity-100 scale-110" : "opacity-0 scale-75 group-hover:opacity-40"
+                    isSelected
+                      ? "opacity-100 scale-110"
+                      : "opacity-0 scale-75 group-hover:opacity-40"
                   }`}
                   style={{
                     boxShadow: `0 0 14px ${color.hex}, inset 0 0 8px ${color.hex}`,

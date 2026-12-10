@@ -71,25 +71,49 @@ describe("accessJournal & multi-account control", () => {
   });
 
   it("ignores forged forwarding headers from an untrusted peer", () => {
-    expect(extractClientIp({
-      headers: { "x-forwarded-for": "185.120.30.40", "x-real-ip": "95.161.22.33", "cf-connecting-ip": "77.88.99.11" },
-      socket: { remoteAddress: "203.0.113.8" },
-    }, "")).toBe("203.0.113.8");
+    expect(
+      extractClientIp(
+        {
+          headers: {
+            "x-forwarded-for": "185.120.30.40",
+            "x-real-ip": "95.161.22.33",
+            "cf-connecting-ip": "77.88.99.11",
+          },
+          socket: { remoteAddress: "203.0.113.8" },
+        },
+        ""
+      )
+    ).toBe("203.0.113.8");
   });
 
   it("walks forwarded hops only through explicitly trusted peers", () => {
-    expect(extractClientIp({
-      headers: { "x-forwarded-for": "192.0.2.1, 198.51.100.10, 10.0.0.2" },
-      socket: { remoteAddress: "::ffff:10.0.0.1" },
-    }, "10.0.0.1,10.0.0.2")).toBe("198.51.100.10");
-    expect(extractClientIp({
-      headers: { "x-forwarded-for": "192.0.2.1, invalid" },
-      socket: { remoteAddress: "127.0.0.1" },
-    }, "")).toBe("127.0.0.1");
-    expect(extractClientIp({
-      headers: { "cf-connecting-ip": "77.88.99.11" },
-      socket: { remoteAddress: "127.0.0.1" },
-    }, "")).toBe("127.0.0.1");
+    expect(
+      extractClientIp(
+        {
+          headers: { "x-forwarded-for": "192.0.2.1, 198.51.100.10, 10.0.0.2" },
+          socket: { remoteAddress: "::ffff:10.0.0.1" },
+        },
+        "10.0.0.1,10.0.0.2"
+      )
+    ).toBe("198.51.100.10");
+    expect(
+      extractClientIp(
+        {
+          headers: { "x-forwarded-for": "192.0.2.1, invalid" },
+          socket: { remoteAddress: "127.0.0.1" },
+        },
+        ""
+      )
+    ).toBe("127.0.0.1");
+    expect(
+      extractClientIp(
+        {
+          headers: { "cf-connecting-ip": "77.88.99.11" },
+          socket: { remoteAddress: "127.0.0.1" },
+        },
+        ""
+      )
+    ).toBe("127.0.0.1");
     expect(cleanIp("::ffff:192.168.1.5")).toBe("192.168.1.5");
     expect(cleanIp("192.168.1.5:8080")).toBe("192.168.1.5");
   });

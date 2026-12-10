@@ -100,9 +100,7 @@ export const CYBER_AVATARS: CyberAvatar[] = [
 
 /** Получить случайный аватар (опционально по полу) */
 export function getRandomAvatar(gender?: "male" | "female"): CyberAvatar {
-  const pool = gender
-    ? CYBER_AVATARS.filter((a) => a.gender === gender)
-    : CYBER_AVATARS;
+  const pool = gender ? CYBER_AVATARS.filter((a) => a.gender === gender) : CYBER_AVATARS;
   return pool[Math.floor(Math.random() * pool.length)];
 }
 

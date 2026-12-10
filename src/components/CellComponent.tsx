@@ -78,7 +78,10 @@ const CellComponent = React.memo(
       const rect = boardElement?.getBoundingClientRect();
       if (!rect || !rect.width || !rect.height) return null;
       const clamp = (n: number) => Math.max(0, Math.min(100, n));
-      return { x: clamp((info.point.x - window.scrollX - rect.left) / rect.width * 100), y: clamp((info.point.y - window.scrollY - rect.top) / rect.height * 100) };
+      return {
+        x: clamp(((info.point.x - window.scrollX - rect.left) / rect.width) * 100),
+        y: clamp(((info.point.y - window.scrollY - rect.top) / rect.height) * 100),
+      };
     };
     return (
       <motion.div
@@ -184,7 +187,6 @@ const CellComponent = React.memo(
             transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
           />
         )}
-
       </motion.div>
     );
   }

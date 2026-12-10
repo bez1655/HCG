@@ -62,7 +62,10 @@ export function classifyLogMessage(message: string): Omit<PlayerMove, "at" | "ti
     } else if (steps > 0 && final - steps >= 0) {
       fromCell = final - steps;
     }
-    const rest = message.slice((roll.index ?? 0) + roll[0].length).replace(/^[.\s]+/, "").trim();
+    const rest = message
+      .slice((roll.index ?? 0) + roll[0].length)
+      .replace(/^[.\s]+/, "")
+      .trim();
     return {
       kind: "roll",
       fromCell,
@@ -124,7 +127,10 @@ export function classifyLogMessage(message: string): Omit<PlayerMove, "at" | "ti
   };
 }
 
-export function logMentionsPlayer(message: string, player: Pick<Player, "id" | "name" | "alias">): boolean {
+export function logMentionsPlayer(
+  message: string,
+  player: Pick<Player, "id" | "name" | "alias">
+): boolean {
   if (!message) return false;
   if (player.alias && message.includes(player.alias)) return true;
   if (player.name && message.includes(player.name)) return true;
@@ -157,9 +163,7 @@ function parseLooseTime(stamp?: string): number {
   const asNum = Number(stamp);
   if (Number.isFinite(asNum) && asNum > 1e11) return asNum;
 
-  const ru = stamp.match(
-    /(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
-  );
+  const ru = stamp.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (ru) {
     const [, dd, mm, yyyy, hh = "0", min = "0", ss = "0"] = ru;
     const t = new Date(

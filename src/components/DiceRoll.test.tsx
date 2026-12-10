@@ -113,7 +113,10 @@ describe("the overlay cannot stall the browser", () => {
   it("keeps the keyframes free of interpolation", () => {
     // Unique @keyframes names per roll meant the browser could never reuse a
     // parsed stylesheet. The CSS is now a constant.
-    const css = SOURCE.slice(SOURCE.indexOf("const CSS = `"), SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `")));
+    const css = SOURCE.slice(
+      SOURCE.indexOf("const CSS = `"),
+      SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `"))
+    );
     expect(css).not.toMatch(/@keyframes [\w-]*\$\{/);
     expect(css).not.toMatch(/\$\{(face|result|diceId|targetNumber)/);
   });

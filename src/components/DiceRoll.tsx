@@ -154,7 +154,9 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
    * otherwise restart the whole sequence mid-roll.
    */
   const doneRef = useRef(onDone);
-  useEffect(() => { doneRef.current = onDone; }, [onDone]);
+  useEffect(() => {
+    doneRef.current = onDone;
+  }, [onDone]);
   const firedRef = useRef(false);
 
   // A face the server should never send still has to render something.
@@ -231,9 +233,7 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
         {landed && <div className="hcg-dice-value">{face}</div>}
       </div>
 
-      <div className="hcg-dice-caption">
-        {landed ? `Перемещение на ${face}` : "Бросок…"}
-      </div>
+      <div className="hcg-dice-caption">{landed ? `Перемещение на ${face}` : "Бросок…"}</div>
     </div>
   );
 }

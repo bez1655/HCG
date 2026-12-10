@@ -139,16 +139,22 @@ export function buildTurnOutcome(input: TurnOutcomeInput): TurnOutcomeMessage {
   if (!finished && finalCell !== landedCell) {
     const diff = finalCell - landedCell;
     if (diff > 0) {
-      parts.push(`Ускоритель отбросил вас вперёд на ${diff} ${pluralizeCells(diff)} — теперь клетка ${finalCell}.`);
+      parts.push(
+        `Ускоритель отбросил вас вперёд на ${diff} ${pluralizeCells(diff)} — теперь клетка ${finalCell}.`
+      );
     } else {
       const back = Math.abs(diff);
-      parts.push(`Откат системы отбросил назад на ${back} ${pluralizeCells(back)} — теперь клетка ${finalCell}.`);
+      parts.push(
+        `Откат системы отбросил назад на ${back} ${pluralizeCells(back)} — теперь клетка ${finalCell}.`
+      );
     }
   }
 
   // 3. Приз или его отсутствие. «Приза нет» — такой же результат.
   if (finished) {
-    parts.push("Вы дошли до ЯДРА СИСТЕМЫ и забрали главный приз! Фишка вернулась на старт нового круга.");
+    parts.push(
+      "Вы дошли до ЯДРА СИСТЕМЫ и забрали главный приз! Фишка вернулась на старт нового круга."
+    );
   } else if (awardedBonus) {
     parts.push(`Награда: ${awardedBonus.extra || awardedBonus.name}.`);
     if (replacedBonus) {
@@ -197,7 +203,11 @@ export function buildTurnOutcome(input: TurnOutcomeInput): TurnOutcomeMessage {
  */
 export function formatTurnOutcomeForTelegram(m: TurnOutcomeMessage): string {
   const head =
-    m.tone === "good" ? "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>" : m.tone === "bad" ? "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>" : "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>";
+    m.tone === "good"
+      ? "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>"
+      : m.tone === "bad"
+        ? "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>"
+        : "🎲 <b>РЕЗУЛЬТАТ ХОДА</b>";
 
   const lines = [
     head,

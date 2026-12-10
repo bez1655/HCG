@@ -83,7 +83,15 @@ describe("player movement history", () => {
 
   it("finds a player by handle, alias or id", () => {
     const roster = [
-      { ...player, role: "player" as const, cell: 7, color: "#0", isOnline: false, lastRoll: null, skipNextTurn: false },
+      {
+        ...player,
+        role: "player" as const,
+        cell: 7,
+        color: "#0",
+        isOnline: false,
+        lastRoll: null,
+        skipNextTurn: false,
+      },
     ];
     expect(findPlayerByTarget(roster, "hapalka228")?.id).toBe("p1");
     expect(findPlayerByTarget(roster, "@hapalka228")?.id).toBe("p1");
@@ -127,9 +135,35 @@ describe("player movement history", () => {
 
   it("does not invent a reverse jump when fromCell was inferred wrongly", () => {
     const cells = [
-      { id: 4, name: "КРИПТО-БОНУС", type: "bitcoin" as const, x: 0, y: 0, description: "", value: 1000 },
-      { id: 10, name: "МАЛЫЙ", type: "flask" as const, x: 0, y: 0, description: "", value: 2300, extra: "МАЛЫЙ" },
-      { id: 12, name: "ОТКАТ", type: "penalty" as const, x: 0, y: 0, description: "", value: -3, extra: "-3 КЛ." },
+      {
+        id: 4,
+        name: "КРИПТО-БОНУС",
+        type: "bitcoin" as const,
+        x: 0,
+        y: 0,
+        description: "",
+        value: 1000,
+      },
+      {
+        id: 10,
+        name: "МАЛЫЙ",
+        type: "flask" as const,
+        x: 0,
+        y: 0,
+        description: "",
+        value: 2300,
+        extra: "МАЛЫЙ",
+      },
+      {
+        id: 12,
+        name: "ОТКАТ",
+        type: "penalty" as const,
+        x: 0,
+        y: 0,
+        description: "",
+        value: -3,
+        extra: "-3 КЛ.",
+      },
     ];
     const bogus = expandHistoryLines(
       [
