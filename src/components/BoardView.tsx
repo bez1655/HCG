@@ -104,7 +104,6 @@ export default function BoardView({
   onRejectPlayerTurn,
   onConsumeBonus,
   onUpdateSkin,
-  onUpdateHero,
 }: BoardViewProps) {
   const [activeChatTab, setActiveChatTab] = useState<"chat" | "logs">("chat");
   const [chatInput, setChatInput] = useState("");
@@ -2102,7 +2101,6 @@ export default function BoardView({
           prizes={me?.prizeLog || []}
           onClose={() => setIsCabinetOpen(false)}
           onUpdateSkin={onUpdateSkin}
-          onUpdateHero={onUpdateHero}
           initialTab={cabinetTab}
         />
       )}
