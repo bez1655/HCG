@@ -28,9 +28,7 @@ const PlayerToken = React.memo(({ player, isMe }: PlayerTokenProps) => {
       <div
         className="absolute inset-0 rounded-full"
         style={{
-          boxShadow: isMe
-            ? `0 0 8px ${neonColor}`
-            : `0 0 4px ${neonColor}`,
+          boxShadow: isMe ? `0 0 8px ${neonColor}` : `0 0 4px ${neonColor}`,
           border: `1px solid ${neonColor}`,
         }}
       />

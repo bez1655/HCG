@@ -1,3 +1,4 @@
+import type { SkinUpdateAck } from "./game/skins";
 import React, { useState, useEffect, useRef } from "react";
 import { io, Socket } from "socket.io-client";
 import { GameState, DropBoxOption, RpgEncounterSession, CharacterClass } from "./types";
@@ -413,9 +414,12 @@ export default function App() {
       });
     });
 
-    newSocket.on("dropbox:result", (data: { chosen: DropBoxOption; allOptions: DropBoxOption[] }) => {
-      setDropBoxResult(data);
-    });
+    newSocket.on(
+      "dropbox:result",
+      (data: { chosen: DropBoxOption; allOptions: DropBoxOption[] }) => {
+        setDropBoxResult(data);
+      }
+    );
 
     newSocket.on("encounter:available", (data: RpgEncounterSession) => {
       if (!data || !data.type) return;
@@ -445,9 +449,7 @@ export default function App() {
     // Connection restored: drop the stale "no connection" banner by itself,
     // the player should not have to tap it away or re-enter via the bot.
     newSocket.on("connect", () => {
-      setServerError((prev) =>
-        prev && /связ/i.test(prev) ? null : prev
-      );
+      setServerError((prev) => (prev && /связ/i.test(prev) ? null : prev));
     });
 
     newSocket.on("connect_error", (err: Error) => {
@@ -582,8 +584,7 @@ export default function App() {
     }
   }, [gameState, userId]);
 
-  const visibleScreen =
-    screen === "admin" && userRole !== "admin" ? "board" : screen;
+  const visibleScreen = screen === "admin" && userRole !== "admin" ? "board" : screen;
 
   // The server picks the dice value and replies with "roll:result".
   const handleRoll = (item?: "shield" | "loaded_dice" | "magnet") => {
@@ -819,10 +820,28 @@ export default function App() {
       });
   };
 
-  const handleUpdateSkin = (chipImage: string, color: string) => {
-    if (socket) {
-      socket.emit("player:update_skin", { chipImage, color });
+  const handleUpdateSkin = (chipImage: string, color: string): Promise<SkinUpdateAck> => {
+    if (!socket?.connected) {
+      return Promise.resolve({ ok: false, error: "Нет связи с сервером. Повторите попытку." });
     }
+    return new Promise((resolve) => {
+      socket
+        .timeout(5000)
+        .emit(
+          "player:update_skin",
+          { chipImage, color },
+          (error: Error | null, result?: SkinUpdateAck) => {
+            resolve(
+              !error && result
+                ? result
+                : {
+                    ok: false,
+                    error: "Сервер не подтвердил запись. Проверьте облик и повторите попытку.",
+                  }
+            );
+          }
+        );
+    });
   };
 
   const handleUpdateHero = (data: {

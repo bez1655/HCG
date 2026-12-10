@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CYBER_SKINS, getSkinBySrc, normalizeChipImage, parseAppearancePatch } from "./skins";
+import {
+  CHIP_ASSET_VERSION,
+  CYBER_SKINS,
+  chipAssetUrl,
+  chipModelUrl,
+  getSkinBySrc,
+  normalizeChipImage,
+  parseAppearancePatch,
+} from "./skins";
 
 describe("Issue #8: appearance compatibility", () => {
   it.each(Array.from({ length: 13 }, (_, index) => index + 1))(
@@ -11,6 +19,13 @@ describe("Issue #8: appearance compatibility", () => {
       expect(getSkinBySrc(`/chips/chip_${id}.png?cache=old`).id).toBe(`chip_${id}`);
     }
   );
+
+  it.each([14, 15, 16, 17])("serves the matched SVG and GLB for new chip_%i", (id) => {
+    const src = `/chips/chip_${id}.svg`;
+    expect(normalizeChipImage(src)).toBe(src);
+    expect(chipAssetUrl(src)).toBe(`${src}?v=${CHIP_ASSET_VERSION}`);
+    expect(chipModelUrl(src)).toBe(`/chips/models/chip_${id}.glb?v=${CHIP_ASSET_VERSION}`);
+  });
 
   it("uses only unique catalog paths", () => {
     expect(new Set(CYBER_SKINS.map((skin) => skin.id)).size).toBe(CYBER_SKINS.length);

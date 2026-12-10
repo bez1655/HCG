@@ -231,9 +231,7 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
         {landed && <div className="hcg-dice-value">{face}</div>}
       </div>
 
-      <div className="hcg-dice-caption">
-        {landed ? `Перемещение на ${face}` : "Бросок…"}
-      </div>
+      <div className="hcg-dice-caption">{landed ? `Перемещение на ${face}` : "Бросок…"}</div>
     </div>
   );
 }

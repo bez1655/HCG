@@ -1347,9 +1347,9 @@ describe("roll reports reach the administrator", () => {
    */
   /** Текущее состояние игрока на этом сервере. */
   const playerIn2 = async (id: string) =>
-    (await fetch(`${RP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json())).players.find(
-      (p: any) => p.id === id
-    );
+    (
+      await fetch(`${RP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json())
+    ).players.find((p: any) => p.id === id);
 
   async function adminSocket() {
     const s = io(RP_URL, {
@@ -1620,7 +1620,8 @@ describe("approved turns never expire", () => {
   let exServer: ChildProcess;
   let exDir: string;
 
-  const stateOf = async () => fetch(`${EX_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${EX_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const playerOf = async (id: string) => (await stateOf()).players.find((p: any) => p.id === id);
 
   beforeAll(async () => {
@@ -1910,7 +1911,9 @@ describe("last-seen stamp drives token visibility", () => {
 
   it("ships the timeout setting to clients", async () => {
     // Доска не сможет применить правило, если настройка до неё не доедет.
-    const state = await fetch(`${LS_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${LS_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     expect(typeof state.hideTokensAfterHours).toBe("number");
   });
 
@@ -2658,7 +2661,9 @@ describe("player aliases hide real handles", () => {
      * уходил сырым, в обход фильтра, и игрок получал хендлы всех остальных
      * ещё до первого хода.
      */
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.alias && p.role === "player");
 
     const { socket, snapshot } = await socketState(alice.id);
@@ -2687,7 +2692,9 @@ describe("player aliases hide real handles", () => {
      * запись о броске: первая версия теста смотрела пустой журнал и
      * пропускала возврат хендла в строку «выбросил N».
      */
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.role === "player");
 
     await fetch(`${AL_URL}/api/admin/bot-approve-turn`, {
@@ -2723,7 +2730,9 @@ describe("player aliases hide real handles", () => {
   }, 25_000);
 
   it("uses the alias as the chat sender name", async () => {
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.role === "player");
 
     const sock = io(AL_URL, {
@@ -2842,7 +2851,9 @@ describe("admin can reach one player directly", () => {
       });
     }
 
-    const state = await fetch(`${DM_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${DM_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     alice = state.players.find((p: any) => p.id && p.alias && p.name === "@dm_alice");
     bob = state.players.find((p: any) => p.name === "@dm_bob");
     // Публичное состояние прячет хендлы, поэтому ищем через админский вид.
@@ -3042,7 +3053,8 @@ describe("players are never told about each other", () => {
     if (pvDir) fs.rmSync(pvDir, { recursive: true, force: true });
   });
 
-  const stateOf = async () => fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   // Поиск по настоящему хендлу возможен только в админском виде.
   const adminStateOf = async () =>
     fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
@@ -3251,7 +3263,8 @@ describe("approval cannot be granted twice", () => {
     if (apDir) fs.rmSync(apDir, { recursive: true, force: true });
   });
 
-  const stateOf = async () => fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const adminStateOf = async () =>
     fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const playerOf = async (id: string) => (await stateOf()).players.find((p: any) => p.id === id);
@@ -3530,6 +3543,11 @@ describe("upgrade from a pre-batch state file", () => {
             role: "player",
             cell: 1,
             color: "#ff00aa",
+            chipImage: "/chips/chip_13.png?v=31",
+            characterClass: "analyst",
+            characterLevel: 3,
+            characterXp: 144,
+            characterStats: { str: 4, int: 9, lck: 5 },
             isOnline: false,
             lastRoll: null,
             skipNextTurn: false,
@@ -3590,13 +3608,17 @@ describe("upgrade from a pre-batch state file", () => {
   });
 
   it("keeps a live approval worth exactly one roll", async () => {
-    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const p = state.players.find((x: any) => x.id === "p_legacy_1");
     expect(p.turnsApproved).toBe(1);
   });
 
   it("does not invent turns for a player who had none", async () => {
-    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const p = state.players.find((x: any) => x.id === "p_legacy_2");
     expect(p.turnsApproved).toBe(0);
   });
@@ -3629,6 +3651,68 @@ describe("upgrade from a pre-batch state file", () => {
     expect(rolls.length).toBe(1);
     expect(errors.some((e) => /не ваш ход/i.test(e))).toBe(true);
   }, 25_000);
+  it("preserves old appearance on login and persists the new one before acknowledging", async () => {
+    const id = "p_legacy_2";
+    const state = () =>
+      fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const getPlayer = (state: any) => state.players.find((p: any) => p.id === id);
+    const before = getPlayer(await state());
+    expect(before.chipImage).toBe("/chips/chip_13.svg");
+    expect(before.color).toBe("#ff00aa");
+    const login = await fetch(`${UP_URL}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "@legacy_idle", color: "#123456" }),
+    });
+    expect(login.status).toBe(200);
+    const session = await login.json();
+    expect(session.color).toBe("#ff00aa");
+
+    const sock = io(UP_URL, {
+      transports: ["websocket"],
+      auth: { token: session.token },
+      reconnection: false,
+      timeout: 4000,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.on("connect", resolve);
+        sock.on("connect_error", reject);
+      });
+      const change = { chipImage: "/chips/chip_17.svg", color: "#AABBCC" };
+      const rejected = await sock
+        .timeout(3000)
+        .emitWithAck("player:update_skin", { ...change, color: "red" });
+      expect(rejected.ok).toBe(false);
+      expect(getPlayer(await state()).chipImage).toBe(before.chipImage);
+      expect(await sock.timeout(3000).emitWithAck("player:update_skin", change)).toEqual({
+        ok: true,
+        chipImage: change.chipImage,
+        color: "#aabbcc",
+      });
+      const disk = () =>
+        JSON.parse(fs.readFileSync(path.join(upDir, "game-state-persistent.json"), "utf-8"));
+      const after = getPlayer(disk());
+      expect(after).toMatchObject({
+        chipImage: change.chipImage,
+        color: "#aabbcc",
+        cell: before.cell,
+        turnsApproved: before.turnsApproved,
+        characterClass: before.characterClass,
+        characterLevel: before.characterLevel,
+        characterXp: before.characterXp,
+        characterStats: before.characterStats,
+      });
+      const skinLogs = (state: any) =>
+        state.logs.filter((log: any) => log.id.startsWith("skin_")).length;
+      const committed = skinLogs(disk());
+      expect(committed).toBe(1);
+      expect((await sock.timeout(3000).emitWithAck("player:update_skin", change)).ok).toBe(true);
+      expect(skinLogs(disk())).toBe(committed);
+    } finally {
+      sock.close();
+    }
+  }, 15_000);
 });
 
 describe("результат хода сообщается игроку", () => {

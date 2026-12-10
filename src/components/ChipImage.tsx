@@ -1,187 +1,113 @@
 import React from "react";
-import { normalizeChipImage, normalizeSkinColor } from "../game/skins";
+import { chipAssetUrl } from "../game/skins";
 
-/**
- * Фишка игрока, раскрашенная в его цвет.
- *
- * Почему не <img src="...">, как было раньше:
- *
- * Свечение внутри фишки задано градиентом `neonGlow` в самом SVG. Картинка,
- * вставленная через <img>, — отдельный документ: CSS страницы внутрь не
- * попадает, поэтому все 13 фишек светились одинаковым зелёно-голубым, каким
- * их нарисовал генератор, независимо от цвета, выбранного игроком при входе.
- *
- * Здесь SVG загружается и вставляется в разметку страницы. Тогда он наследует
- * CSS-переменные от родителя, а стопы градиента объявлены как
- * `var(--chip-glow, …)` — достаточно задать переменную, и свечение принимает
- * нужный цвет.
- *
- * Заодно это чинит вторую проблему: PNG-версии фишек в репозитории оказались
- * повреждены (сигнатура файла была испорчена при обработке как текст), и
- * браузер не мог их отрисовать вовсе. SVG нужного размера весят в 12 раз
- * меньше и не зависят от плотности экрана.
- */
-
-/** Кэш загруженной разметки: один и тот же файл нужен многим фишкам сразу. */
 const cache = new Map<string, string>();
-/** Запросы «в полёте», чтобы 8 игроков на одной фишке не дали 8 запросов. */
 const inFlight = new Map<string, Promise<string>>();
+const paintedCache = new Map<string, string>();
 
 async function loadChip(src: string): Promise<string> {
   const cached = cache.get(src);
   if (cached) return cached;
-
   const pending = inFlight.get(src);
   if (pending) return pending;
-
   const request = fetch(src)
-    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-    .then((text) => {
-      // Минимальная проверка: сервер, отдавший HTML вместо картинки (типовая
-      // реакция на несуществующий путь), не должен попасть в разметку.
-      if (!text.trimStart().startsWith("<svg")) {
-        throw new Error("not an SVG");
-      }
+    .then(async (response) => {
+      if (!response.ok) throw new Error(String(response.status));
+      const text = await response.text();
+      if (!text.trimStart().startsWith("<svg")) throw new Error("not an SVG");
       cache.set(src, text);
-      inFlight.delete(src);
       return text;
     })
-    .catch((err) => {
-      inFlight.delete(src);
-      throw err;
-    });
-
+    .finally(() => inFlight.delete(src));
   inFlight.set(src, request);
   return request;
 }
 
-/** Затемнённый оттенок для второго стопа градиента — придаёт объём. */
-function darken(hex: string, amount = 0.45): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
-  const v = parseInt(m[1], 16);
-  const r = Math.round(((v >> 16) & 255) * (1 - amount));
-  const g = Math.round(((v >> 8) & 255) * (1 - amount));
-  const b = Math.round((v & 255) * (1 - amount));
-  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+function safeColor(value: string): string {
+  return /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "#00ffaa";
+}
+
+export function paintChipSvg(markup: string, value: string): string {
+  const color = safeColor(value);
+  const dark =
+    "#" +
+    (color.slice(1).match(/../g) || [])
+      .map((channel) =>
+        Math.round(parseInt(channel, 16) * 0.55)
+          .toString(16)
+          .padStart(2, "0")
+      )
+      .join("");
+  return markup
+    .replace(/var\(--chip-glow,\s*#[0-9a-f]{3,8}\)/gi, color)
+    .replace(/var\(--chip-glow-2,\s*#[0-9a-f]{3,8}\)/gi, dark);
+}
+
+function paintedUrl(src: string, markup: string, color: string): string {
+  const key = `${src}:${color}`;
+  const cached = paintedCache.get(key);
+  if (cached) return cached;
+  const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(paintChipSvg(markup, color))}`;
+  if (paintedCache.size >= 64) paintedCache.delete(paintedCache.keys().next().value!);
+  paintedCache.set(key, uri);
+  return uri;
 }
 
 interface ChipImageProps {
-  /** Путь к файлу фишки, например /chips/chip_3.svg */
   src: string;
-  /** Цвет игрока — им светится фишка. */
   color: string;
-  /** Подпись для читалок экрана. */
   label?: string;
   className?: string;
   style?: React.CSSProperties;
 }
 
 const ChipImage = React.memo(({ src, color, label, className, style }: ChipImageProps) => {
-  const safeSrc = normalizeChipImage(src);
-  const safeColor = normalizeSkinColor(color) ?? "#00ffaa";
-  const [markup, setMarkup] = React.useState<string | null>(() =>
-    safeSrc ? (cache.get(safeSrc) ?? null) : null
-  );
-  const [failed, setFailed] = React.useState(!safeSrc);
-
+  const url = chipAssetUrl(src);
+  const tint = safeColor(color);
+  const [loaded, setLoaded] = React.useState<{ url: string; markup: string | null } | null>(null);
+  const [failed, setFailed] = React.useState<string | null>(null);
   React.useEffect(() => {
     let alive = true;
-
-    if (!safeSrc) {
-      setMarkup(null);
-      setFailed(true);
-      return;
+    if (!cache.has(url)) {
+      loadChip(url)
+        .then((markup) => {
+          if (alive) setLoaded({ url, markup });
+        })
+        .catch(() => {
+          if (alive) setLoaded({ url, markup: null });
+        });
     }
-    const ready = cache.get(safeSrc);
-    if (ready) {
-      setMarkup(ready);
-      setFailed(false);
-      return;
-    }
-
-    setMarkup(null);
-    setFailed(false);
-
-    loadChip(safeSrc)
-      .then((text) => {
-        if (alive) setMarkup(text);
-      })
-      .catch(() => {
-        // Фишка — не критичный ресурс: рисуем запасной кружок в цвете игрока,
-        // чтобы позиция на доске всё равно читалась.
-        if (alive) setFailed(true);
-      });
-
     return () => {
       alive = false;
     };
-  }, [safeSrc]);
-
-  // Цвет подставляется прямо в разметку, а не через CSS-переменную.
-  //
-  // Наследование var() внутрь SVG работает в браузерах, но молча ломается в
-  // движках с частичной поддержкой SVG — проверка показала ровно это: фишка
-  // осталась серой. Строковая замена даёт тот же результат и не зависит от
-  // движка. Переменные тоже выставляем — как запасной путь, если разметку
-  // почему-то не удалось подменить.
-  const painted = React.useMemo(() => {
-    if (!markup) return null;
-    return markup
-      .replace(/var\(--chip-glow,\s*#[0-9a-f]{3,8}\)/gi, safeColor)
-      .replace(/var\(--chip-glow-2,\s*#[0-9a-f]{3,8}\)/gi, darken(safeColor));
-  }, [markup, safeColor]);
-
-  const glow = {
-    ["--chip-glow" as string]: safeColor,
-    ["--chip-glow-2" as string]: darken(safeColor),
-    ...style,
-  } as React.CSSProperties;
-
-  if (failed) {
-    return (
-      <div
-        className={className}
-        style={glow}
-        role="img"
-        aria-label={label}
-        title={label}
-      >
-        <svg viewBox="0 0 512 512" width="100%" height="100%">
-          <circle cx="256" cy="256" r="200" fill="#0d1117" stroke={safeColor} strokeWidth="24" />
-          <circle cx="256" cy="256" r="110" fill={safeColor} opacity="0.85" />
-        </svg>
-      </div>
-    );
-  }
-
-  if (!painted) {
-    // Пока грузится — прозрачное место того же размера, чтобы доска не прыгала.
-    return (
-      <div
-        className={className}
-        style={glow}
-        role="img"
-        aria-label={label}
-        title={label}
-      />
-    );
-  }
-
+  }, [url]);
+  const markup = cache.get(url) || (loaded?.url === url ? loaded.markup : null);
+  const image = React.useMemo(
+    () => (markup ? paintedUrl(url, markup, tint) : null),
+    [url, markup, tint]
+  );
+  // The source is allowlisted. Rendering as an image isolates SVG ids and never injects markup into the DOM.
   return (
-    <div
-      className={className}
-      style={glow}
-      role="img"
-      aria-label={label}
-      title={label}
-      // Разметка берётся из собственных файлов проекта в public/chips,
-      // пользовательский ввод сюда не попадает.
-      dangerouslySetInnerHTML={{ __html: painted }}
-    />
+    <div className={className} style={style} role="img" aria-label={label} title={label}>
+      {image && failed !== image ? (
+        <img
+          key={image}
+          src={image}
+          alt=""
+          draggable={false}
+          aria-hidden="true"
+          className="w-full h-full object-contain"
+          onError={() => setFailed(image)}
+        />
+      ) : (
+        <svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">
+          <ellipse cx="32" cy="50" rx="25" ry="8" fill="#121923" stroke={tint} strokeWidth="3" />
+          <path d="M32 6 49 24 43 43H21L15 24Z" fill="#35445a" stroke={tint} strokeWidth="3" />
+          <path d="M23 26h18" stroke={tint} strokeWidth="4" />
+        </svg>
+      )}
+    </div>
   );
 });
-
 ChipImage.displayName = "ChipImage";
-
 export default ChipImage;
