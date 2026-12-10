@@ -1,3 +1,4 @@
+import { logsForPlayers } from "./src/game/publicLog.server";
 import type { SkinUpdateAck } from "./src/game/skins";
 import fs from "fs";
 import express from "express";
@@ -315,33 +316,6 @@ function attachRpgAndMaybeEncounter(
 
 function shownName(player: { alias?: string; name?: string }): string {
   return publicName(player);
-}
-
-/**
- * Журнал читают игроки. Хендл администратора туда не должен попадать:
- * иначе любой участник узнает личный Telegram организатора.
- */
-function maskAdminIdentityInLog(message: string): string {
-  return message
-    .replace(/через Telegram Bot\s+@?[A-Za-z0-9_]+/gi, "администратором")
-    .replace(/одобрено в Telegram:\s+@?[A-Za-z0-9_]+/gi, "одобрено администратором")
-    .replace(/\s*\(@[A-Za-z0-9_]{3,32}\)/g, "")
-    .replace(/\s*\(через Telegram Bot [^)]+\)/gi, "");
-}
-
-function logsForPlayers(logs: GameLog[]): GameLog[] {
-  // Prize logs and administrative operations remain in the admin journal.
-  return logs
-    .filter(
-      (l) =>
-        !/^(bonus_|win_|drop_|rpg_)/.test(l.id) &&
-        !/приз|бонус|купон|HAP-|кристалл|скидк/i.test(l.message) &&
-        l.type !== "admin"
-    )
-    .map((l) => ({
-      ...l,
-      message: maskAdminIdentityInLog(l.message).replace(/@[A-Za-z0-9_]{3,32}/g, "игрок"),
-    }));
 }
 
 /** Игроки, названные администратором в сообщении чата. */
@@ -1134,11 +1108,9 @@ function flushRollReport(player: Player, force = false): void {
     rollReportDebounceTimers.delete(player.id);
   }
 
-  // Если выпал приз, кейс-дроп или финиш — отправляем немедленно, не задерживая админа!
-  const hasPrizeOrDrop =
-    rolls.some((r) => r.awardedBonus || r.isDropBox || r.finished) || !!player.pendingDropBox;
-
-  if (remaining > 0 && !force && !hasPrizeOrDrop) {
+  // Prize and coupon notifications already go directly to the administrator.
+  // Keep the separate roll summary grouped by batch (or inactivity timeout).
+  if (remaining > 0 && !force) {
     // Дебаунс 5 секунд: если игрок прервал серию или закрыл браузер,
     // отчёт уйдёт через 5 секунд и не зависнет в памяти на часы!
     const timer = setTimeout(() => {
@@ -1167,8 +1139,7 @@ function flushRollReport(player: Player, force = false): void {
   });
   if (text) {
     void sendTelegramMessageToAdmin(text);
-    // Та же сводка пачки — в закрытую группу.
-    void sendGroupMessage(text);
+    // Full prize summary is private; the group receives only sanitized movement history.
   }
 }
 
@@ -1451,11 +1422,8 @@ function rejectTurn(playerId: string, rejectedBy?: string): ApproveTurnResult {
    * эффекта не было; зато состояние оставалось «полуоткрытым» и скрывало
    * настоящую ошибку в approveTurn при тестировании.
    */
-  if (gameState.currentPlayerId === player.id) {
-    // Не закрывать поле всем сразу: у другого игрока может быть живая пачка
-    // одобренных ходов, а turnStatus — общий флаг.
-    gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
-  }
+  // Recompute the global flag from every approval, not a possibly stale current-player id.
+  gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
 
   addLog({
     id: "reject_" + Date.now(),
@@ -4033,9 +4001,11 @@ async function start() {
               isDropBoxCell(outcome.finalCell),
           };
 
+          const publicRollMessage = `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.`;
           addLog({
             id: "roll_" + Date.now(),
-            message: `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.${bonusText ? " " + bonusText : ""}`,
+            message: publicRollMessage + (bonusText ? " " + bonusText : ""),
+            publicRollMessage,
             timestamp: new Date().toLocaleTimeString(),
             type: "roll",
           });

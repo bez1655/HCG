@@ -420,9 +420,10 @@ describe("gameplay", () => {
      */
     const admin = await connect(signToken("admin", "admin"));
     admin.socket!.on("error", () => {});
-    admin.socket!.emit("admin:reject_player_turn", player.id);
-    await wait(300);
-    expect((await getState()).turnStatus).not.toBe("waiting_roll");
+    for (const candidate of (await getState()).players) {
+      admin.socket!.emit("admin:reject_player_turn", candidate.id);
+    }
+    await expect.poll(async () => (await getState()).turnStatus).not.toBe("waiting_roll");
     admin.socket!.close();
 
     await fetch(`${URL}/api/admin/bot-approve-turn`, {
@@ -1495,57 +1496,29 @@ describe("roll reports reach the administrator", () => {
   }, 90_000);
 
   it("names the prize when one is won", async () => {
-    /*
-     * Подвести игрока к призу одним броском нельзя: ни с одной клетки все
-     * шесть граней не ведут на призовую. Поэтому катим пачку и ждём приза —
-     * призовых клеток десять из шестидесяти пяти.
-     *
-     * Броски идут ДО ИСЧЕРПАНИЯ пачки, а не фиксированное число раз: клетки
-     * «+1 ХОД» добавляют броски, и после десяти вызовов пачка вполне может
-     * быть ещё открыта. Тогда отчёт законно ждёт продолжения, а тест,
-     * считавший до десяти, падал на пустой сводке и обвинял код.
-     */
     const player = await newPlayer("@report_prize");
+    const moved = await fetch(`${RP_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(moved.ok).toBe(true);
+    await grant(player.id, 1);
+    sent = [];
 
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const admin = await adminSocket();
-      admin.emit("admin:consume_bonus", player.id);
-      admin.emit("admin:update_player", {
-        id: player.id,
-        cell: 0,
-        color: player.color,
-        name: player.name,
-      });
-      await wait(300);
-      admin.close();
-
-      await grant(player.id, 10);
-      sent = [];
-
-      const sock = await playerSocket(player.id);
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(420);
-        await resolvePendingEvents(sock, () => playerIn2(player.id));
-        left = (await playerIn2(player.id)).turnsApproved ?? 0;
-      }
-      await wait(700);
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("roll:request");
+      await expect.poll(() => reports().length).toBe(1);
+      const text = reports()[0].text;
+      expect(text).toContain("🎁");
+      expect(text).toContain("К ВЫДАЧЕ: МЕГА-КРИСТАЛЛ");
+      expect(text).not.toContain("Призов нет");
+      expect((await playerIn2(player.id)).activeBonus.name).toBe("МЕГА-КРИСТАЛЛ");
+    } finally {
       sock.close();
-
-      const now = await playerIn2(player.id);
-      if (now.activeBonus && left === 0) {
-        const text = reports()[0]?.text ?? "";
-        expect(text).toContain("К ВЫДАЧЕ");
-        expect(text).toContain("🎁");
-        expect(text).not.toContain("Призов нет");
-        // Приз назван, а не просто отмечен значком.
-        expect(text).toContain(now.activeBonus.extra || now.activeBonus.name);
-        return;
-      }
     }
-    throw new Error("за шесть пачек приз ни разу не выпал");
-  }, 180_000);
+  }, 30_000);
 
   it("sends ONE report per batch, not one per roll", async () => {
     /*
@@ -2515,53 +2488,40 @@ describe("pending summary for the admin", () => {
   }, 25_000);
 
   it("lists an unredeemed prize the admin still has to hand over", async () => {
-    /*
-     * Приз выпадает случайно, поэтому катим пачку и ждём. Именно эта строка
-     * сводки отвечает на вопрос «кому я ещё не отдал приз».
-     */
-    const player = (await adminStateOf()).players.find((p: any) => p.name === "@sum_player");
+    // From cell 63 every legitimate die face reaches the finish. Exercise
+    // a real prize award without random retries.
+    const player = (await adminStateOf()).players.find((p: Player) => p.name === "@sum_player");
+    const move = await fetch(`${SM_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(move.ok).toBe(true);
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await fetch(`${SM_URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          playerId: player.id,
-          admin: "@admin",
-          confirmBonusUse: true,
-          turns: 10,
-        }),
+    const sock = io(SM_URL, {
+      transports: ["websocket"],
+      auth: { token: signToken(player.id, "player") },
+      reconnection: false,
+      timeout: 4000,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.once("connect", resolve);
+        sock.once("connect_error", reject);
       });
-      await wait(250);
-
-      const sock = io(SM_URL, {
-        transports: ["websocket"],
-        auth: { token: signToken(player.id, "player") },
-        reconnection: false,
-      });
-      await new Promise<void>((r) => sock.on("connect", () => r()));
-      sock.on("error", () => {});
-
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(400);
-        const now = (await adminStateOf()).players.find((p: any) => p.id === player.id);
-        left = now.turnsApproved ?? 0;
-        if (now.activeBonus) break;
-      }
+      sock.emit("roll:request");
+      await expect
+        .poll(async () => {
+          const body = await summary();
+          return body.unredeemedPrizes.filter((p: { id: string }) => p.id === player.id);
+        })
+        .toEqual([
+          expect.objectContaining({ prize: "МЕГА-КРИСТАЛЛ", alias: player.alias, cell: 64 }),
+        ]);
+    } finally {
       sock.close();
-
-      const body = await summary();
-      const prize = body.unredeemedPrizes.find((p: any) => p.id === player.id);
-      if (prize) {
-        expect(prize.prize).toBeTruthy();
-        expect(prize.alias).toBeTruthy();
-        return;
-      }
     }
-    throw new Error("за четыре пачки приз ни разу не выпал");
-  }, 120_000);
+  }, 25_000);
 
   it("warns that an unredeemed prize blocks the approval", async () => {
     // У игрока сейчас есть приз. Новый запрос хода должен нести пометку.
@@ -3179,55 +3139,45 @@ describe("players are never told about each other", () => {
     expect(request!.text).toMatch(/Клетка: \d+/);
   }, 30_000);
 
-  it("does not announce a prize to the group", async () => {
-    /*
-     * Катим пачку, пока не выпадет приз: подвести к нему одним броском
-     * нельзя, ни с одной клетки все шесть граней не ведут на призовую.
-     */
+  it("sends the finish prize privately and only sanitized movement to the group", async () => {
     const player = await newPlayer("@privacy_prize");
+    // All outcomes from 63 reach the finish, so this covers a real private
+    // award and public move without gambling on random prize cells.
+    const move = await fetch(`${PV_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(move.ok).toBe(true);
+    const approval = await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", turns: 1 }),
+    });
+    expect(approval.ok).toBe(true);
+    sent = [];
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          playerId: player.id,
-          admin: "@admin",
-          confirmBonusUse: true,
-          turns: 10,
-        }),
-      });
-      await wait(250);
-      sent = [];
-
-      const sock = await playerSocket(player.id);
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(420);
-        left = (await playerOf(player.id)).turnsApproved ?? 0;
-      }
-      await wait(600);
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("roll:request");
+      await expect
+        .poll(async () => (await playerOf(player.id)).activeBonus?.name)
+        .toBe("МЕГА-КРИСТАЛЛ");
+      await expect
+        .poll(() =>
+          toAdmin().some((m) => /ПОБЕДИТЕЛЬ/.test(m.text) && /МЕГА-КРИСТАЛЛ/.test(m.text))
+        )
+        .toBe(true);
+      await expect.poll(() => toGroup().some((m) => /🎲 63 ➔ <b>64<\/b>/.test(m.text))).toBe(true);
+      expect(
+        toGroup().some((m) =>
+          /ЗАПРОС ХОДА|получил награду|К ВЫДАЧЕ|КРИСТАЛЛ|HAP-|@[A-Za-z0-9_]{3,32}/i.test(m.text)
+        )
+      ).toBe(false);
+    } finally {
       sock.close();
-
-      const now = await playerOf(player.id);
-      if (now.activeBonus) {
-        // Отдельное «получил награду» — только админу. В группу уходит лента ходов.
-        expect(toGroup().some((m) => /получил награду/.test(m.text))).toBe(false);
-        expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(
-          true
-        );
-        expect(toAdmin().some((m) => /получил награду|ПОБЕДИТЕЛЬ/.test(m.text))).toBe(true);
-        return;
-      }
     }
-    throw new Error("за четыре пачки приз ни разу не выпал");
-  }, 120_000);
-
-  it("posts move history to the closed group, not turn requests", async () => {
-    expect(toGroup().some((m) => /ЗАПРОС ХОДА/.test(m.text))).toBe(false);
-    expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(true);
-  });
+  }, 30_000);
 
   it("sends group history through sendGroupMessage", async () => {
     const src = fs.readFileSync(path.resolve(__dirname, "..", "..", "server.ts"), "utf-8");
