@@ -3,6 +3,12 @@ name: HCG dependency remediation candidate
 on:
   push:
     branches: [fix/hcg-stabilization-2026-12-10]
+    paths:
+      - package.json
+      - package-lock.json
+      - bot/package.json
+      - bot/package-lock.json
+      - .github/workflows/hcg-dependency-candidate.yml
   workflow_dispatch:
 
 permissions:
