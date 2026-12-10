@@ -16,6 +16,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { isIP } from "node:net";
 import { createLogger, errorContext } from "../utils/logger";
 import { normaliseHandle } from "../telegram/initData";
 import type { Player } from "../types";
@@ -159,54 +160,37 @@ export function isCloudflareEdgeIp(ip: string): boolean {
   return false;
 }
 
-/**
- * Extract client IP from Express request, checking reverse-proxy headers first.
- */
-export function extractClientIp(req: {
-  headers: Record<string, any>;
-  ip?: string;
-  socket?: { remoteAddress?: string };
-}): string {
-  // 1. Cloudflare Connecting IP & True-Client-IP (authoritative client IP when behind Cloudflare proxy)
-  const cfConnectingIp = req.headers["cf-connecting-ip"] || req.headers["true-client-ip"];
-  if (typeof cfConnectingIp === "string" && cfConnectingIp.trim()) {
-    const candidate = cleanIp(cfConnectingIp);
-    if (candidate && candidate !== "unknown" && !isCloudflareEdgeIp(candidate)) return candidate;
-  }
+/** Trust only explicitly configured proxy peers, not arbitrary private networks. */
+export function isTrustedProxyPeer(raw: string, configured = process.env.HCG_TRUSTED_PROXY_IPS || ""): boolean {
+  const ip = cleanIp(raw);
+  if (!isIP(ip)) return false;
+  const peers = ["127.0.0.1", "::1", ...configured.split(",").map(cleanIp)];
+  return peers.some((peer) => isIP(peer) !== 0 && peer === ip);
+}
 
-  // 2. X-Real-IP (standard Nginx / Caddy header for client IP)
-  const xRealIp = req.headers["x-real-ip"];
-  if (typeof xRealIp === "string" && xRealIp.trim()) {
-    const candidate = cleanIp(xRealIp);
-    if (candidate && candidate !== "unknown" && !isCloudflareEdgeIp(candidate)) return candidate;
-  }
+/** Resolve the first untrusted hop from right to left; never trust raw client headers. */
+export function extractClientIp(
+  req: {
+    headers: Record<string, unknown>;
+    ip?: string;
+    socket?: { remoteAddress?: string };
+  },
+  configured?: string
+): string {
+  const peer = cleanIp(req.socket?.remoteAddress || req.ip || "");
+  if (!isIP(peer)) return "unknown";
+  if (!req.socket?.remoteAddress || !isTrustedProxyPeer(peer, configured)) return peer;
 
-  // 3. X-Forwarded-For (can be comma-separated list: "client, proxy1, proxy2")
-  // Filter out localhost and intermediate Cloudflare proxy nodes so the real visitor IP is returned.
-  const xForwardedFor = req.headers["x-forwarded-for"];
-  if (typeof xForwardedFor === "string" && xForwardedFor.trim()) {
-    const parts = xForwardedFor.split(",");
-    for (const part of parts) {
-      const candidate = cleanIp(part);
-      if (
-        candidate &&
-        candidate !== "unknown" &&
-        candidate !== "127.0.0.1" &&
-        !isCloudflareEdgeIp(candidate)
-      ) {
-        return candidate;
-      }
-    }
-    const first = cleanIp(parts[0]);
-    if (first && first !== "unknown") return first;
-  } else if (Array.isArray(xForwardedFor) && xForwardedFor.length > 0) {
-    const first = cleanIp(String(xForwardedFor[0]));
-    if (first && first !== "unknown") return first;
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded !== "string" || forwarded.length > 4096) return peer;
+  const hops = forwarded.split(",").map(cleanIp);
+  let current = peer;
+  for (let i = hops.length - 1; i >= 0; i--) {
+    if (!isTrustedProxyPeer(current, configured)) break;
+    if (!isIP(hops[i])) return current;
+    current = hops[i];
   }
-
-  // 4. Express req.ip or socket remote address
-  const fallback = req.ip || req.socket?.remoteAddress;
-  return cleanIp(fallback || "unknown");
+  return current;
 }
 
 /** Format timestamp in Europe/Moscow time (MSK, UTC+3) */
