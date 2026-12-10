@@ -94,6 +94,7 @@ import {
   seedBaselineFromPlayers,
   recordAccess,
   extractClientIp,
+  isTrustedProxyPeer,
   analyzeMultiAccounts,
   getWhois,
   checkRegistrationMultiMatch,
@@ -1816,7 +1817,7 @@ async function start() {
   // POST /api/internal/telegram-user.
 
   const app = express();
-  app.set("trust proxy", true);
+  app.set("trust proxy", (ip: string) => isTrustedProxyPeer(ip));
   app.disable("x-powered-by");
 
   const server = http.createServer(app);
@@ -2053,8 +2054,7 @@ async function start() {
 
   function rateLimit(options: { windowMs: number; max: number; key: string }) {
     return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      const ip =
-        (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.ip || "unknown";
+      const ip = extractClientIp(req);
       const bucketKey = `${options.key}:${ip}`;
       const now = Date.now();
       const bucket = rateBuckets.get(bucketKey);
