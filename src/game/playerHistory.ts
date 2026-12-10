@@ -292,7 +292,7 @@ function cellMovesToken(cell: Cell | undefined): number {
   return 0;
 }
 
-function reasonForJump(from: number, to: number, note: string, cells?: Cell[]): string {
+function _reasonForJump(from: number, to: number, note: string, cells?: Cell[]): string {
   const clean = (note || "").replace(/\s+/g, " ").trim();
   if (/откат|смещение|ускорител|прыжок|телепорт/i.test(clean)) return clean.slice(0, 140);
   const landed = cells?.find((c) => c.id === from);
