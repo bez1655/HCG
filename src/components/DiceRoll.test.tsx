@@ -155,8 +155,8 @@ describe("the parent cannot get stuck", () => {
   const board = fs.readFileSync(path.join(__dirname, "BoardView.tsx"), "utf-8");
 
   it("mounts a fresh component per roll", () => {
-    expect(board).toMatch(/key=\{rollSessionRef\.current\}/);
-    expect(board).toMatch(/rollSessionRef\.current \+= 1/);
+    expect(board).toMatch(/key=\{rollSession\}/);
+    expect(board).toMatch(/setRollSession\(\(session\) => session \+ 1\)/);
   });
 
   it("keeps an independent timeout as a backstop", () => {
