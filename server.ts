@@ -1490,6 +1490,7 @@ async function registerApprovedPlayer(
 
   const newPlayer: Player = {
     id: newId,
+        createdAt: Date.now(),
     name: handle,
     // Псевдоним выдаётся сразу: без него игрок засветил бы свой хендл
     // остальным участникам в первом же журнале.
@@ -2693,7 +2694,7 @@ async function start() {
         return res.status(403).json({ error: verified.error });
       }
 
-      const { id: tgId, username, first_name: firstName, last_name: lastName } = verified.user;
+      const { id: tgId, username, firstName, lastName } = verified.user;
       const handle = username ? normaliseHandle(username) : null;
       const clientIp = extractClientIp(req);
       const userAgent = req.headers["user-agent"] as string | undefined;
@@ -3168,15 +3169,12 @@ async function start() {
       type: "admin",
     });
 
-    const targetSocket = playerSockets.get(player.id);
-    if (targetSocket) {
-      targetSocket.emit("toast:achievement", {
-        title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
-        message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
-        icon: "🎖️",
-        type: "lap",
-      });
-    }
+    io.to(`player:${player.id}`).emit("toast:achievement", {
+      title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
+      message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
+      icon: "🎖️",
+      type: "lap",
+    });
 
     saveState();
     broadcastState();
@@ -4307,6 +4305,7 @@ async function start() {
       const playerId = "p_" + Date.now() + "_" + Math.floor(Math.random() * 100);
       const newPlayer: Player = {
         id: playerId,
+        createdAt: Date.now(),
         name: reg.name,
         // Псевдоним нужен и при ручной регистрации: админ мог завести
         // игрока под его настоящим хендлом.
