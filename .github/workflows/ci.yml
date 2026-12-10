@@ -25,24 +25,32 @@ jobs:
       # Fails if package.json and package-lock.json drift apart —
       # exactly the breakage that used to make the Docker build fail.
       - name: Install dependencies
+        id: install
         run: npm ci
 
       - name: Type-check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint:types
 
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx eslint .
 
       - name: Formatting
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx prettier --check .
 
       - name: Unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test
 
       - name: Build client and server bundles
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
 
       - name: End-to-end tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx vitest run --config vitest.e2e.config.ts
 
   bot:
@@ -83,6 +91,7 @@ jobs:
         run: npm audit --audit-level=high
 
       - name: Audit bot dependencies
+        if: ${{ !cancelled() }}
         working-directory: ./bot
         run: npm ci && npm audit --audit-level=high
 
