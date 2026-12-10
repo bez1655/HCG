@@ -15,6 +15,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn, ChildProcess } from "node:child_process";
 import { io, Socket } from "socket.io-client";
+import type { Player } from "../../src/types";
+import { INIT_DATA_MAX_AGE_MS } from "../../src/telegram/initData";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -37,6 +39,28 @@ const internalHeaders = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Play the pending RPG/drop event instead of bypassing server-side gates. */
+async function resolvePendingEvents(socket: Socket, read: () => Promise<Player>) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const player = await read();
+    if (player.pendingDropBox) {
+      socket.emit("dropbox:pick", { boxIndex: 0 });
+    } else if (player.pendingEncounter && !player.pendingEncounter.resolved) {
+      const session = player.pendingEncounter;
+      const choiceId = session.type === "boss" ? "fight" : session.type === "quest"
+        ? session.quest?.choices[0]?.id : "leave";
+      expect(choiceId).toBeTruthy();
+      socket.emit("encounter:choose", { choiceId });
+    } else {
+      return;
+    }
+    await wait(150);
+  }
+  const after = await read();
+  expect(after.pendingDropBox).toBeFalsy();
+  expect(!after.pendingEncounter || after.pendingEncounter.resolved).toBe(true);
+}
 
 function signToken(sub: string, role: "admin" | "player"): string {
   const body = Buffer.from(
@@ -263,10 +287,12 @@ describe("input validation", () => {
 
 describe("privacy", () => {
   it("omits personal Telegram identifiers from the public state", async () => {
-    const state = await getState();
+    const state = await fetch(`${URL}/api/state`).then((r) => r.json());
     for (const p of state.players) {
       expect(p.telegramId).toBeUndefined();
       expect(p.telegramUsername).toBeUndefined();
+      expect(p.name).not.toContain("@");
+      expect(p.id).toMatch(/^public_[a-f0-9]{24}$/);
     }
   });
 });
@@ -346,8 +372,10 @@ describe("gameplay", () => {
         body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true, manualGrant: true }),
       });
       // A malicious client tries to force the final cell.
+      await resolvePendingEvents(socket!, async () => (await getState()).players.find((p: Player) => p.id === player.id));
       socket!.emit("roll:request", player.id, 64);
       await wait(400);
+      await resolvePendingEvents(socket!, async () => (await getState()).players.find((p: Player) => p.id === player.id));
     }
 
     expect(results.length).toBeGreaterThan(0);
@@ -762,7 +790,10 @@ describe("password-free entry from Telegram", () => {
     // on the handle alone would lock the player out of their own account.
     const r = await tgAuth(signInitData({ id: TG_ID, username: "totally_new_handle" }));
     expect(r.status).toBe(200);
-    expect((await r.json()).name).toBe(HANDLE);
+    const body = await r.json();
+    expect(body.name).toBe("@totally_new_handle");
+    const persisted = (await getAdminState()).players.find((p: Player) => p.telegramId === TG_ID);
+    expect(body.id).toBe(persisted.id);
   });
 
   it("rejects initData signed with somebody else's bot token", async () => {
@@ -778,7 +809,7 @@ describe("password-free entry from Telegram", () => {
   });
 
   it("rejects a stale payload", async () => {
-    const old = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
+    const old = Math.floor((Date.now() - INIT_DATA_MAX_AGE_MS - 60_000) / 1000);
     expect((await tgAuth(signInitData({ id: TG_ID }, BOT_TOKEN, old))).status).toBe(403);
   });
 
@@ -951,6 +982,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 3; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -972,6 +1004,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 4; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -1140,6 +1173,7 @@ describe("batch turn approval", () => {
       for (let i = 1; i <= 10; i++) {
         socket!.emit("roll:request");
         await wait(420);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
         const now = await playerIn(player.id);
         if (!prizeAtRoll && now.activeBonus) prizeAtRoll = i;
       }
@@ -1389,6 +1423,7 @@ describe("roll reports reach the administrator", () => {
     const sock = await playerSocket(player.id);
     sock.emit("roll:request");
     await wait(900);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
     sock.close();
 
     expect(reports().length).toBe(1);
@@ -1427,6 +1462,7 @@ describe("roll reports reach the administrator", () => {
       const sock = await playerSocket(player.id);
       sock.emit("roll:request");
       await wait(800);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       sock.close();
 
       const now = await playerIn2(player.id);
@@ -1473,6 +1509,7 @@ describe("roll reports reach the administrator", () => {
       for (let guard = 0; guard < 20 && left > 0; guard++) {
         sock.emit("roll:request");
         await wait(420);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
         left = (await playerIn2(player.id)).turnsApproved ?? 0;
       }
       await wait(700);
@@ -1507,6 +1544,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
     await wait(700);
@@ -1527,6 +1565,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       rolled += 1;
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
@@ -1554,6 +1593,7 @@ describe("roll reports reach the administrator", () => {
     const sock = await playerSocket(player.id);
     sock.emit("roll:request");
     await wait(800);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
 
     expect(reports().length).toBe(0);
 
@@ -1561,6 +1601,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
     await wait(700);
@@ -1581,6 +1622,7 @@ describe("roll reports reach the administrator", () => {
     const sock = await playerSocket(player.id);
     sock.emit("roll:request");
     await wait(800);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
     sock.close();
     expect(reports().length).toBe(0);
 
@@ -1600,6 +1642,7 @@ describe("roll reports reach the administrator", () => {
     const sock = await playerSocket(player.id);
     sock.emit("roll:request");
     await wait(800);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
     sock.close();
 
     expect(reports().length).toBe(0);
@@ -3139,7 +3182,7 @@ describe("players are never told about each other", () => {
       const now = await playerOf(player.id);
       if (now.activeBonus) {
         // Отдельное «получил награду» — только админу. В группу уходит лента ходов.
-        expect(toGroup().some((m) => /получил награду/.test(m.text))).toBe(false);
+        expect(toGroup().some((m) => /получил награду|К ВЫДАЧЕ|КРИСТАЛЛ|HAP-|@[A-Za-z0-9_]{3,32}/i.test(m.text))).toBe(false);
         expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(
           true
         );
@@ -3691,12 +3734,13 @@ describe("результат хода сообщается игроку", () => 
   /** Гарантированно получить игрока: тест не должен зависеть от соседей. */
   async function ensurePlayer(name: string): Promise<any> {
     const existing = (await getState()).players;
-    if (existing.length > 0) return existing[0];
+    const matching = existing.find((p: Player) => p.name === name);
+    if (matching) return matching;
     const admin = await connect(signToken("admin_user", "admin"));
     admin.socket!.emit("admin:register_player", { name, color: "#00FFAA" });
     await wait(700);
     admin.socket!.close();
-    return (await getState()).players[0];
+    return (await getState()).players.find((p: Player) => p.name === name);
   }
 
   it("присылает turn:outcome после КАЖДОГО броска, включая обычные клетки", async () => {
@@ -3719,6 +3763,7 @@ describe("результат хода сообщается игроку", () => 
       });
       socket!.emit("roll:request");
       await wait(400);
+      await resolvePendingEvents(socket!, async () => (await getState()).players.find((p: Player) => p.id === player.id));
     }
     await wait(400);
     socket!.close();
@@ -3739,7 +3784,8 @@ describe("результат хода сообщается игроку", () => 
   }, 30_000);
 
   it("не отдаёт результат чужого хода", async () => {
-    await ensurePlayer("@outcome_actor");
+    const actor = await ensurePlayer("@outcome_private_actor");
+    const spy = await ensurePlayer("@outcome_private_spy");
     if ((await getState()).players.length < 2) {
       // Второй игрок нужен для проверки адресности.
       const admin = await connect(signToken("admin_user", "admin"));
@@ -3753,8 +3799,6 @@ describe("результат хода сообщается игроку", () => 
 
     const fresh = await getState();
     expect(fresh.players.length).toBeGreaterThanOrEqual(2);
-    const actor = fresh.players[0];
-    const spy = fresh.players[1];
 
     const actorConn = await connect(signToken(actor.id, "player"));
     const spyConn = await connect(signToken(spy.id, "player"));
