@@ -1206,52 +1206,17 @@ function approveTurn(
   const { confirmBonusUse = false, approvedBy, requireRequest = false } = options;
 
   const needle = playerId.toLowerCase();
-  const player = gameState.players.find(
-    (p) =>
-      p.id === playerId ||
-      p.name.toLowerCase() === needle ||
-      (p.alias || "").toLowerCase() === needle
-  );
-  if (!player) return { ok: false, error: "Игрок не найден" };
-  if (Number(player.cell) >= 64) {
-    addLog({
-      id: "lap_unwrap_" + Date.now(),
-      message: `🔁 ${shownName(player)} снимается с Ядра (64) на старт нового круга.`,
-      timestamp: new Date().toLocaleTimeString(),
-      type: "system",
-    });
-    player.cell = 0;
-  }
-
-  /*
-   * Защита от повторной выдачи по устаревшей кнопке.
-   *
-   * Кнопка «Одобрить» живёт в чате и после того, как решение принято в
-   * админке или на доске. Нажатие по ней выдавало ход второй раз — жалоба
-   * пользователя ровно об этом.
-   *
-   * Проверка нарочно стоит ЗДЕСЬ, а не в боте: сервер — единственный, кто
-   * знает истину, и обойти его нельзя ни старым ботом, ни повтором запроса.
-   * Кнопки в интерфейсе админа этого флага не ставят: там админ видит
-   * актуальное состояние на экране и вправе выдать ход без всякой заявки.
-   */
-  if (requireRequest && !player.turnRequested) {
-    // Если администратор подтверждает выданный ранее приз (кнопка approve_turn_bonus
-    // из команды /grant_turn), заявки у игрока нет, но бонус активен — разрешаем.
-    if (!confirmBonusUse || !player.activeBonus) {
-      const left = turnsLeftFor(player);
-      return {
-        ok: false,
-        alreadyHandled: true,
-        error:
-          left > 0
-            ? `Запрос уже обработан: у игрока ${player.name} есть ${left} ${pluralizeTurns(left)}. ` +
-              `Повторно выдавать не нужно.`
-            : `Запрос уже обработан ранее. Чтобы выдать ход заново, воспользуйтесь ` +
-              `админкой или командой /turns.`,
-        player,
-      };
-    }
+  // Callback identifiers refer to a single request, not to a reusable player ID.
+  const player = requireRequest
+    ? gameState.players.find((p) => p.turnRequested && p.turnRequestId === playerId)
+    : gameState.players.find(
+        (p) => p.id === playerId || p.name.toLowerCase() === needle ||
+          (p.alias || "").toLowerCase() === needle
+      );
+  if (!player) {
+    return requireRequest
+      ? { ok: false, alreadyHandled: true, error: "Запрос уже обработан или устарел. Откройте /requests." }
+      : { ok: false, error: "Игрок не найден" };
   }
 
   if (player.activeBonus && confirmBonusUse) {
@@ -1276,6 +1241,16 @@ function approveTurn(
    * the previous one, so "выдать 3" always means exactly three, whatever was
    * left unspent before.
    */
+  if (Number(player.cell) >= 64) {
+    addLog({
+      id: "lap_unwrap_" + Date.now(),
+      message: `🔁 ${shownName(player)} снимается с Ядра (64) на старт нового круга.`,
+      timestamp: new Date().toLocaleTimeString(),
+      type: "system",
+    });
+    player.cell = 0;
+  }
+
   const turns = clampTurns(options.turns, clampTurns(player.turnsRequested, 1));
 
   /*
@@ -1301,13 +1276,14 @@ function approveTurn(
   // окно. Сервер на неё не смотрит: право на бросок держит turnsApproved.
   player.turnApprovedUntil = Date.now() + LEGACY_WINDOW_MS;
   player.turnsApproved = turns;
-  if (player.turnRequested || requireRequest) {
+  if (player.turnRequested) {
     player.purchaseCount = (player.purchaseCount || 0) + turns;
     syncPurchaseLoyalty(player);
   }
   player.turnBatchStartedAt = Date.now();
   player.lastTurnReminderAt = Date.now();
   player.turnRequested = false;
+  player.turnRequestId = undefined;
   player.turnsRequested = undefined;
   if (gameState.turnRequestUserId === player.id) {
     gameState.turnRequestUserId = null;
@@ -1389,6 +1365,7 @@ function rejectTurn(playerId: string, rejectedBy?: string): ApproveTurnResult {
   if (!player) return { ok: false, error: "Игрок не найден" };
 
   player.turnRequested = false;
+  player.turnRequestId = undefined;
   player.turnsRequested = undefined;
   player.turnApprovedUntil = null;
   // The whole batch is withdrawn, not just the nearest roll: otherwise a
@@ -1785,10 +1762,10 @@ async function start() {
   reserveHorrorAliases();
   seedBaselineFromPlayers();
 
-  // Unstick tokens saved on the finish cell: the lap is done, the next
-  // lap starts at 0. Their grand prize (if unredeemed) stays untouched.
+  // Preserve the saved finish position; only a successful approval or roll can unwrap it.
+  // Assign IDs to pending requests migrated from older builds.
   for (const p of gameState.players) {
-    if (Number(p.cell) >= 64) p.cell = 0;
+    if (p.turnRequested && !p.turnRequestId) p.turnRequestId = `rq_${crypto.randomBytes(12).toString("hex")}`;
   }
 
   // Load auth passwords from Firestore first, fallback to local file
@@ -2453,6 +2430,7 @@ async function start() {
           alias: p.alias ?? null,
           cell: p.cell,
           requested: Math.max(1, p.turnsRequested ?? 1),
+          requestId: p.turnRequestId,
           // Неиспользованный приз или купон блокирует одобрение — админу это видно сразу.
           blockingBonus,
         };
@@ -2768,7 +2746,10 @@ async function start() {
     if (!botTurnParsed.ok) {
       return res.status(400).json({ error: botTurnParsed.error });
     }
-    const { playerId, admin, confirmBonusUse, turns, requireRequest } = botTurnParsed.data;
+    const { playerId, admin, confirmBonusUse, turns, requireRequest, manualGrant } = botTurnParsed.data;
+    if (confirmBonusUse && !requireRequest && !manualGrant) {
+      return res.status(410).json({ error: "Устаревшее подтверждение. Используйте /redeem и /turns.", alreadyHandled: true });
+    }
 
     // Shares the implementation with the socket handlers. Previously this
     // endpoint skipped the unused-bonus check entirely, so approving through
@@ -2872,22 +2853,11 @@ async function start() {
     }
     const { playerId, admin } = parsed.data;
 
-    const needle = playerId.toLowerCase();
-    const player = gameState.players.find(
-      (p) => p.id === playerId || p.name.toLowerCase() === needle
-    );
-    if (!player) return res.status(404).json({ error: "Игрок не найден" });
-
-    // Заявки уже нет — сообщаем боту, чтобы он погасил кнопку без ошибки.
-    if (!player.turnRequested) {
-      return res.status(410).json({
-        error: "Запрос уже обработан ранее.",
-        alreadyHandled: true,
-        playerName: shownName(player),
-      });
+    const player = gameState.players.find((p) => p.turnRequested && p.turnRequestId === playerId);
+    if (!player) {
+      return res.status(410).json({ error: "Запрос уже обработан или устарел. Откройте /requests.", alreadyHandled: true });
     }
-
-    const result = rejectTurn(playerId, `через Telegram Bot ${admin || "администратором"}`);
+    const result = rejectTurn(player.id, `через Telegram Bot ${admin || "администратором"}`);
     if (!result.ok) return res.status(404).json({ error: result.error });
 
     return res.json({ success: true, playerName: result.player!.name });
@@ -4512,6 +4482,7 @@ async function start() {
           p.turnBatchStartedAt = undefined;
           p.turnApprovedUntil = null;
           p.turnRequested = false;
+          p.turnRequestId = undefined;
           p.turnsRequested = undefined;
         });
         const active = gameState.players.filter((p) => p.role === "player");
@@ -4847,7 +4818,9 @@ async function start() {
           `прислал новый запрос — решайте по свежему сообщению.`
       );
 
+      const requestId = `rq_${crypto.randomBytes(12).toString("hex")}`;
       player.turnRequested = true;
+      player.turnRequestId = requestId;
       player.turnsRequested = requested;
       player.lastSeenAt = Date.now();
       gameState.turnRequestUserId = authPlayerId; // backward compatibility
@@ -4863,13 +4836,13 @@ async function start() {
           [
             {
               text: `🟢 Одобрить ${requested} ${pluralizeTurns(requested)}`.slice(0, 60),
-              callback_data: `approve_turn:${player.id}:${requested}`,
+              callback_data: `approve_turn:${requestId}:${requested}`,
             },
-            { text: "🔴 Отклонить", callback_data: `reject_turn:${player.id}` },
+            { text: "🔴 Отклонить", callback_data: `reject_turn:${requestId}` },
           ],
           overrides.map((n) => ({
             text: `${n}`,
-            callback_data: `approve_turn:${player.id}:${n}`,
+            callback_data: `approve_turn:${requestId}:${n}`,
           })),
         ],
       };
@@ -4894,7 +4867,7 @@ async function start() {
       ).then((sent) => {
         if (!sent) return;
         const current = gameState.players.find((p) => p.id === player.id);
-        if (!current?.turnRequested) {
+        if (!current?.turnRequested || current.turnRequestId !== requestId) {
           void clearTelegramButtons(
             sent,
             `✅ <b>Решение уже принято</b> — этот запрос неактуален.`
