@@ -1029,26 +1029,25 @@ describe("batch turn approval", () => {
 
   it("counts down one roll at a time", async () => {
     const player = await freshPlayer("@batch_countdown");
-    await approve(player.id, 3);
-    await wait(200);
-
+    expect((await approve(player.id, 3)).ok).toBe(true);
     const { socket } = await connect(signToken(player.id, "player"));
-    socket!.on("error", () => {});
+    const errors: string[] = [];
+    socket!.on("error", (error: string) => errors.push(error));
 
     try {
-      socket!.emit("roll:request");
-      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(2);
-      await resolvePendingEvents(socket!, () => playerIn(player.id));
-
-      // Start both rolls where no die face grants an extra roll.
-      const move = await fetch(`${URL}/api/admin/set-player-cell`, {
-        method: "POST",
-        headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
-        body: JSON.stringify({ playerId: player.id, cell: 0 }),
-      });
-      expect(move.ok).toBe(true);
-      socket!.emit("roll:request");
-      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(1);
+      for (const remaining of [2, 1]) {
+        // Every die face from 63 reaches the finish. There is no interactive
+        // gate or extra-turn cell to make the accounting assertion random.
+        const move = await fetch(`${URL}/api/admin/set-player-cell`, {
+          method: "POST",
+          headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+          body: JSON.stringify({ playerId: player.id, cell: 63 }),
+        });
+        expect(move.ok).toBe(true);
+        socket!.emit("roll:request");
+        await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(remaining);
+      }
+      expect(errors).toEqual([]);
     } finally {
       socket!.close();
     }

@@ -3676,6 +3676,7 @@ async function start() {
           player.pendingDropBox ||
           (player.pendingEncounter && !player.pendingEncounter.resolved)
         ) {
+          log.warn("roll:request rejected: pending interaction", { authPlayerId });
           socket.emit("error", "Сначала завершите текущее событие.");
           return;
         }
