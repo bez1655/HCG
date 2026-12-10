@@ -878,22 +878,20 @@ function recordPlayerMove(
     if (err) log.error("Could not append player move", errorContext(err));
   });
 
-  const who = player.alias
-    ? `<b>${escapeHtml(player.alias)}</b> (${escapeHtml(player.name)})`
-    : `<b>${escapeHtml(player.name)}</b>`;
+  // A group audience must not see real Telegram handles, prize details or coupons.
+  const who = `<b>${escapeHtml(player.alias || "Игрок")}</b>`;
   let line = `📜 ${who}`;
   if (move.kind === "roll") {
     const from = move.fromCell != null ? `${move.fromCell} ➔ ` : "";
     line += `\n🎲 ${from}<b>${move.toCell ?? "?"}</b> · кубик ${move.steps ?? "?"}`;
-    if (move.note) line += `\n<i>${escapeHtml(move.note)}</i>`;
   } else if (move.kind === "admin") {
     line += `\n🛠️ админ: ${move.fromCell} ➔ <b>${move.toCell}</b>`;
   } else if (move.kind === "restart") {
     line += `\n🔄 новый круг с клетки ${move.fromCell ?? "?"} на 0`;
   } else if (move.kind === "skip") {
-    line += `\n⏳ пропуск хода`;
+    line += "\n⏳ пропуск хода";
   } else {
-    line += `\n${escapeHtml(move.note || move.kind)}`;
+    return;
   }
   void sendGroupMessage(line);
 }
@@ -1100,11 +1098,9 @@ function flushRollReport(player: Player, force = false): void {
     rollReportDebounceTimers.delete(player.id);
   }
 
-  // Если выпал приз, кейс-дроп или финиш — отправляем немедленно, не задерживая админа!
-  const hasPrizeOrDrop =
-    rolls.some((r) => r.awardedBonus || r.isDropBox || r.finished) || !!player.pendingDropBox;
-
-  if (remaining > 0 && !force && !hasPrizeOrDrop) {
+  // Prize and coupon notifications already go directly to the administrator.
+  // Keep the separate roll summary grouped by batch (or inactivity timeout).
+  if (remaining > 0 && !force) {
     // Дебаунс 5 секунд: если игрок прервал серию или закрыл браузер,
     // отчёт уйдёт через 5 секунд и не зависнет в памяти на часы!
     const timer = setTimeout(() => {
@@ -1133,8 +1129,7 @@ function flushRollReport(player: Player, force = false): void {
   });
   if (text) {
     void sendTelegramMessageToAdmin(text);
-    // Та же сводка пачки — в закрытую группу.
-    void sendGroupMessage(text);
+    // Full prize summary is private; the group receives only sanitized movement history.
   }
 }
 
@@ -3595,6 +3590,7 @@ async function start() {
       // behalf of somebody else any more.
       const player = gameState.players.find((p) => p.id === authPlayerId);
       if (player && rollLocks.has(player.id)) {
+        log.warn("roll:request rejected: already processing", { authPlayerId });
         socket.emit("error", "Бросок уже обрабатывается.");
         return;
       }
@@ -3625,6 +3621,7 @@ async function start() {
       }
 
       if (player.pendingDropBox || (player.pendingEncounter && !player.pendingEncounter.resolved)) {
+        log.warn("roll:request rejected: pending encounter", { authPlayerId });
         socket.emit("error", "Сначала завершите текущее событие.");
         return;
       }
