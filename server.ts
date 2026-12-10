@@ -4,7 +4,7 @@ import http from "http";
 import path from "path";
 import { Server } from "socket.io";
 import { createServer as createViteServer } from "vite";
-import { CellType, GameState, Player, Cell, ChatMessage, GameLog, PrizeRecord } from "./src/types";
+import { CellType, GameState, Player, Cell, ChatMessage, GameLog } from "./src/types";
 import crypto from "crypto";
 import { hashPassword, verifyPassword, escapeHtml, generatePassword } from "./src/utils/security";
 import * as firestore from "./src/persistence/firestore";
@@ -59,7 +59,6 @@ import {
   pairAsks,
   formatTurnJournalHtml,
   formatTurnJournalText,
-  type TurnAskRow,
   type TurnJournalEntry,
 } from "./src/game/turnJournal";
 import defaultCellsData from "./src/game/data/cells.json" with { type: "json" };
@@ -2689,7 +2688,7 @@ async function start() {
         userAgent,
       });
 
-      let player = findPlayerByTelegram(gameState.players, { telegramId: tgId, handle });
+      const player = findPlayerByTelegram(gameState.players, { telegramId: tgId, handle });
       if (player && !player.telegramId) player.telegramId = tgId;
 
       const telegramAdmin = isTelegramAdminHandle(handle, DATA_DIR, telegramConfig.adminUsername);
@@ -2875,7 +2874,7 @@ async function start() {
     if (!parsed.ok) {
       return res.status(400).json({ error: parsed.error });
     }
-    const { target, text, admin } = parsed.data;
+    const { target, text } = parsed.data;
 
     const needle = target.toLowerCase().replace(/^@/, "");
     const player = gameState.players.find(
@@ -2929,7 +2928,7 @@ async function start() {
     if (!parsed.ok) {
       return res.status(400).json({ error: parsed.error });
     }
-    const { text, admin } = parsed.data;
+    const { text } = parsed.data;
 
     const recipients = gameState.players.filter(
       (p) => p.role === "player" && (p.telegramId || p.name)
@@ -3294,7 +3293,7 @@ async function start() {
         ? loginParsed.data.telegramUsername.replace(/^@/, "").toLowerCase()
         : "";
 
-      let existingPlayer =
+      const existingPlayer =
         (claimedTgId ? gameState.players.find((p) => p.telegramId === claimedTgId) : undefined) ||
         findPlayerByTelegram(gameState.players, {
           telegramId: claimedTgId,
@@ -3932,7 +3931,6 @@ async function start() {
           receivedAt: Date.now(),
         };
         const applied = applyShopPrize(player, incoming);
-        const hadOldBonus = !!applied.previous;
 
         report.finished = true;
         report.awardedBonus = player.activeBonus;
