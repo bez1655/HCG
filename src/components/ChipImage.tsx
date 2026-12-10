@@ -130,13 +130,7 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
 
   if (failed) {
     return (
-      <div
-        className={className}
-        style={glow}
-        role="img"
-        aria-label={label}
-        title={label}
-      >
+      <div className={className} style={glow} role="img" aria-label={label} title={label}>
         <svg viewBox="0 0 512 512" width="100%" height="100%">
           <circle cx="256" cy="256" r="200" fill="#0d1117" stroke={color} strokeWidth="24" />
           <circle cx="256" cy="256" r="110" fill={color} opacity="0.85" />
@@ -147,15 +141,7 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
 
   if (!painted) {
     // Пока грузится — прозрачное место того же размера, чтобы доска не прыгала.
-    return (
-      <div
-        className={className}
-        style={glow}
-        role="img"
-        aria-label={label}
-        title={label}
-      />
-    );
+    return <div className={className} style={glow} role="img" aria-label={label} title={label} />;
   }
 
   return (

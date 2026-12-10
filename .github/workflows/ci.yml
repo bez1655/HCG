@@ -25,7 +25,7 @@ jobs:
       # Fails if package.json and package-lock.json drift apart —
       # exactly the breakage that used to make the Docker build fail.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci && npm --prefix bot ci
 
       - name: Type-check
         run: npm run lint:types

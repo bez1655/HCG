@@ -20,6 +20,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import type { Player } from "../../src/types";
+import { INIT_DATA_MAX_AGE_MS } from "../../src/telegram/initData";
 
 const PORT = 4950 + Math.floor(Math.random() * 40);
 const URL = `http://127.0.0.1:${PORT}`;
@@ -37,6 +39,31 @@ const internalHeaders = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function resolvePendingEvents(socket: Socket, read: () => Promise<Player>) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const player = await read();
+    if (player.pendingDropBox) {
+      socket.emit("dropbox:pick", { boxIndex: 0 });
+    } else if (player.pendingEncounter && !player.pendingEncounter.resolved) {
+      const session = player.pendingEncounter;
+      const choiceId =
+        session.type === "boss"
+          ? "fight"
+          : session.type === "quest"
+            ? session.quest?.choices[0]?.id
+            : "leave";
+      expect(choiceId).toBeTruthy();
+      socket.emit("encounter:choose", { choiceId });
+    } else {
+      return;
+    }
+    await wait(150);
+  }
+  const after = await read();
+  expect(after.pendingDropBox).toBeFalsy();
+  expect(!after.pendingEncounter || after.pendingEncounter.resolved).toBe(true);
+}
 
 function signToken(sub: string, role: "admin" | "player"): string {
   const body = Buffer.from(
@@ -125,6 +152,7 @@ beforeAll(async () => {
       // A token is required for /api/telegram/auth to verify initData at
       // all. It is a fake: no outbound call is made on the paths tested here.
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_API_ROOT: "http://127.0.0.1:1",
       TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
       LOG_LEVEL: "silent",
     },
@@ -263,10 +291,13 @@ describe("input validation", () => {
 
 describe("privacy", () => {
   it("omits personal Telegram identifiers from the public state", async () => {
-    const state = await getState();
+    const state = await fetch(`${URL}/api/state`).then((r) => r.json());
+    expect(state.players.length).toBeGreaterThan(0);
     for (const p of state.players) {
       expect(p.telegramId).toBeUndefined();
       expect(p.telegramUsername).toBeUndefined();
+      expect(p.name).not.toContain("@");
+      expect(p.id).toMatch(/^public_[a-f0-9]{24}$/);
     }
   });
 });
@@ -369,7 +400,16 @@ describe("gameplay", () => {
      * возвращалось, не отправив roll:request. Кубик не появлялся — со
      * стороны это выглядит как сломанная анимация, хотя ломался вход в неё.
      */
-    const player = (await getState()).players[0];
+    const register = await fetch(`${URL}/api/admin/bot-approve-registration`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ username: "@roll_button_fixture", admin: "@admin", deliverBy: "bot" }),
+    });
+    expect(register.ok).toBe(true);
+    const player = (await getState()).players.find(
+      (p: Player) => p.name === "@roll_button_fixture"
+    );
+    expect(player).toBeTruthy();
 
     /*
      * Сначала закрываем ход администратором.
@@ -380,9 +420,10 @@ describe("gameplay", () => {
      */
     const admin = await connect(signToken("admin", "admin"));
     admin.socket!.on("error", () => {});
-    admin.socket!.emit("admin:reject_player_turn", player.id);
-    await wait(300);
-    expect((await getState()).turnStatus).not.toBe("waiting_roll");
+    for (const candidate of (await getState()).players) {
+      admin.socket!.emit("admin:reject_player_turn", candidate.id);
+    }
+    await expect.poll(async () => (await getState()).turnStatus).not.toBe("waiting_roll");
     admin.socket!.close();
 
     await fetch(`${URL}/api/admin/bot-approve-turn`, {
@@ -762,7 +803,10 @@ describe("password-free entry from Telegram", () => {
     // on the handle alone would lock the player out of their own account.
     const r = await tgAuth(signInitData({ id: TG_ID, username: "totally_new_handle" }));
     expect(r.status).toBe(200);
-    expect((await r.json()).name).toBe(HANDLE);
+    const body = await r.json();
+    expect(body.name).toBe("@totally_new_handle");
+    const persisted = (await getAdminState()).players.find((p: Player) => p.telegramId === TG_ID);
+    expect(body.id).toBe(persisted.id);
   });
 
   it("rejects initData signed with somebody else's bot token", async () => {
@@ -778,7 +822,7 @@ describe("password-free entry from Telegram", () => {
   });
 
   it("rejects a stale payload", async () => {
-    const old = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
+    const old = Math.floor((Date.now() - INIT_DATA_MAX_AGE_MS - 60_000) / 1000);
     expect((await tgAuth(signInitData({ id: TG_ID }, BOT_TOKEN, old))).status).toBe(403);
   });
 
@@ -951,6 +995,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 3; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -972,6 +1017,7 @@ describe("batch turn approval", () => {
     for (let i = 0; i < 4; i++) {
       socket!.emit("roll:request");
       await wait(500);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
     }
     socket!.close();
 
@@ -989,15 +1035,23 @@ describe("batch turn approval", () => {
     const { socket } = await connect(signToken(player.id, "player"));
     socket!.on("error", () => {});
 
-    socket!.emit("roll:request");
-    await wait(600);
-    expect((await playerIn(player.id)).turnsApproved).toBe(2);
+    try {
+      socket!.emit("roll:request");
+      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(2);
+      await resolvePendingEvents(socket!, () => playerIn(player.id));
 
-    socket!.emit("roll:request");
-    await wait(600);
-    expect((await playerIn(player.id)).turnsApproved).toBe(1);
-
-    socket!.close();
+      // Start both rolls where no die face grants an extra roll.
+      const move = await fetch(`${URL}/api/admin/set-player-cell`, {
+        method: "POST",
+        headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+        body: JSON.stringify({ playerId: player.id, cell: 0 }),
+      });
+      expect(move.ok).toBe(true);
+      socket!.emit("roll:request");
+      await expect.poll(async () => (await playerIn(player.id)).turnsApproved).toBe(1);
+    } finally {
+      socket!.close();
+    }
   }, 25_000);
 
   it("defaults to a single roll when no count is given", async () => {
@@ -1140,6 +1194,7 @@ describe("batch turn approval", () => {
       for (let i = 1; i <= 10; i++) {
         socket!.emit("roll:request");
         await wait(420);
+        await resolvePendingEvents(socket!, () => playerIn(player.id));
         const now = await playerIn(player.id);
         if (!prizeAtRoll && now.activeBonus) prizeAtRoll = i;
       }
@@ -1347,9 +1402,9 @@ describe("roll reports reach the administrator", () => {
    */
   /** Текущее состояние игрока на этом сервере. */
   const playerIn2 = async (id: string) =>
-    (await fetch(`${RP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json())).players.find(
-      (p: any) => p.id === id
-    );
+    (
+      await fetch(`${RP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json())
+    ).players.find((p: any) => p.id === id);
 
   async function adminSocket() {
     const s = io(RP_URL, {
@@ -1441,56 +1496,29 @@ describe("roll reports reach the administrator", () => {
   }, 90_000);
 
   it("names the prize when one is won", async () => {
-    /*
-     * Подвести игрока к призу одним броском нельзя: ни с одной клетки все
-     * шесть граней не ведут на призовую. Поэтому катим пачку и ждём приза —
-     * призовых клеток десять из шестидесяти пяти.
-     *
-     * Броски идут ДО ИСЧЕРПАНИЯ пачки, а не фиксированное число раз: клетки
-     * «+1 ХОД» добавляют броски, и после десяти вызовов пачка вполне может
-     * быть ещё открыта. Тогда отчёт законно ждёт продолжения, а тест,
-     * считавший до десяти, падал на пустой сводке и обвинял код.
-     */
     const player = await newPlayer("@report_prize");
+    const moved = await fetch(`${RP_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(moved.ok).toBe(true);
+    await grant(player.id, 1);
+    sent = [];
 
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const admin = await adminSocket();
-      admin.emit("admin:consume_bonus", player.id);
-      admin.emit("admin:update_player", {
-        id: player.id,
-        cell: 0,
-        color: player.color,
-        name: player.name,
-      });
-      await wait(300);
-      admin.close();
-
-      await grant(player.id, 10);
-      sent = [];
-
-      const sock = await playerSocket(player.id);
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(420);
-        left = (await playerIn2(player.id)).turnsApproved ?? 0;
-      }
-      await wait(700);
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("roll:request");
+      await expect.poll(() => reports().length).toBe(1);
+      const text = reports()[0].text;
+      expect(text).toContain("🎁");
+      expect(text).toContain("К ВЫДАЧЕ: МЕГА-КРИСТАЛЛ");
+      expect(text).not.toContain("Призов нет");
+      expect((await playerIn2(player.id)).activeBonus.name).toBe("МЕГА-КРИСТАЛЛ");
+    } finally {
       sock.close();
-
-      const now = await playerIn2(player.id);
-      if (now.activeBonus && left === 0) {
-        const text = reports()[0]?.text ?? "";
-        expect(text).toContain("К ВЫДАЧЕ");
-        expect(text).toContain("🎁");
-        expect(text).not.toContain("Призов нет");
-        // Приз назван, а не просто отмечен значком.
-        expect(text).toContain(now.activeBonus.extra || now.activeBonus.name);
-        return;
-      }
     }
-    throw new Error("за шесть пачек приз ни разу не выпал");
-  }, 180_000);
+  }, 30_000);
 
   it("sends ONE report per batch, not one per roll", async () => {
     /*
@@ -1507,6 +1535,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
     await wait(700);
@@ -1527,6 +1556,7 @@ describe("roll reports reach the administrator", () => {
     for (let guard = 0; guard < 20 && left > 0; guard++) {
       sock.emit("roll:request");
       await wait(430);
+      await resolvePendingEvents(sock, () => playerIn2(player.id));
       rolled += 1;
       left = (await playerIn2(player.id)).turnsApproved ?? 0;
     }
@@ -1620,7 +1650,8 @@ describe("approved turns never expire", () => {
   let exServer: ChildProcess;
   let exDir: string;
 
-  const stateOf = async () => fetch(`${EX_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${EX_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const playerOf = async (id: string) => (await stateOf()).players.find((p: any) => p.id === id);
 
   beforeAll(async () => {
@@ -1678,6 +1709,7 @@ describe("approved turns never expire", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: EX_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
         LOG_LEVEL: "silent",
       },
@@ -1814,6 +1846,7 @@ describe("last-seen stamp drives token visibility", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: LS_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@ls_boss",
         LOG_LEVEL: "silent",
       },
@@ -1910,7 +1943,9 @@ describe("last-seen stamp drives token visibility", () => {
 
   it("ships the timeout setting to clients", async () => {
     // Доска не сможет применить правило, если настройка до неё не доедет.
-    const state = await fetch(`${LS_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${LS_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     expect(typeof state.hideTokensAfterHours).toBe("number");
   });
 
@@ -2010,6 +2045,7 @@ describe("live updates reach open clients", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: LV_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@live_boss",
         LOG_LEVEL: "silent",
       },
@@ -2198,6 +2234,7 @@ describe("players export", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: EX2_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@export_boss",
         LOG_LEVEL: "silent",
       },
@@ -2351,6 +2388,7 @@ describe("pending summary for the admin", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: SM_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@summary_boss",
         LOG_LEVEL: "silent",
       },
@@ -2450,53 +2488,40 @@ describe("pending summary for the admin", () => {
   }, 25_000);
 
   it("lists an unredeemed prize the admin still has to hand over", async () => {
-    /*
-     * Приз выпадает случайно, поэтому катим пачку и ждём. Именно эта строка
-     * сводки отвечает на вопрос «кому я ещё не отдал приз».
-     */
-    const player = (await adminStateOf()).players.find((p: any) => p.name === "@sum_player");
+    // From cell 63 every legitimate die face reaches the finish. Exercise
+    // a real prize award without random retries.
+    const player = (await adminStateOf()).players.find((p: Player) => p.name === "@sum_player");
+    const move = await fetch(`${SM_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(move.ok).toBe(true);
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await fetch(`${SM_URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          playerId: player.id,
-          admin: "@admin",
-          confirmBonusUse: true,
-          turns: 10,
-        }),
+    const sock = io(SM_URL, {
+      transports: ["websocket"],
+      auth: { token: signToken(player.id, "player") },
+      reconnection: false,
+      timeout: 4000,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.once("connect", resolve);
+        sock.once("connect_error", reject);
       });
-      await wait(250);
-
-      const sock = io(SM_URL, {
-        transports: ["websocket"],
-        auth: { token: signToken(player.id, "player") },
-        reconnection: false,
-      });
-      await new Promise<void>((r) => sock.on("connect", () => r()));
-      sock.on("error", () => {});
-
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(400);
-        const now = (await adminStateOf()).players.find((p: any) => p.id === player.id);
-        left = now.turnsApproved ?? 0;
-        if (now.activeBonus) break;
-      }
+      sock.emit("roll:request");
+      await expect
+        .poll(async () => {
+          const body = await summary();
+          return body.unredeemedPrizes.filter((p: { id: string }) => p.id === player.id);
+        })
+        .toEqual([
+          expect.objectContaining({ prize: "МЕГА-КРИСТАЛЛ", alias: player.alias, cell: 64 }),
+        ]);
+    } finally {
       sock.close();
-
-      const body = await summary();
-      const prize = body.unredeemedPrizes.find((p: any) => p.id === player.id);
-      if (prize) {
-        expect(prize.prize).toBeTruthy();
-        expect(prize.alias).toBeTruthy();
-        return;
-      }
     }
-    throw new Error("за четыре пачки приз ни разу не выпал");
-  }, 120_000);
+  }, 25_000);
 
   it("warns that an unredeemed prize blocks the approval", async () => {
     // У игрока сейчас есть приз. Новый запрос хода должен нести пометку.
@@ -2658,7 +2683,9 @@ describe("player aliases hide real handles", () => {
      * уходил сырым, в обход фильтра, и игрок получал хендлы всех остальных
      * ещё до первого хода.
      */
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.alias && p.role === "player");
 
     const { socket, snapshot } = await socketState(alice.id);
@@ -2687,7 +2714,9 @@ describe("player aliases hide real handles", () => {
      * запись о броске: первая версия теста смотрела пустой журнал и
      * пропускала возврат хендла в строку «выбросил N».
      */
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.role === "player");
 
     await fetch(`${AL_URL}/api/admin/bot-approve-turn`, {
@@ -2723,7 +2752,9 @@ describe("player aliases hide real handles", () => {
   }, 25_000);
 
   it("uses the alias as the chat sender name", async () => {
-    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${AL_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const alice = state.players.find((p: any) => p.role === "player");
 
     const sock = io(AL_URL, {
@@ -2842,7 +2873,9 @@ describe("admin can reach one player directly", () => {
       });
     }
 
-    const state = await fetch(`${DM_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${DM_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     alice = state.players.find((p: any) => p.id && p.alias && p.name === "@dm_alice");
     bob = state.players.find((p: any) => p.name === "@dm_bob");
     // Публичное состояние прячет хендлы, поэтому ищем через админский вид.
@@ -3042,7 +3075,8 @@ describe("players are never told about each other", () => {
     if (pvDir) fs.rmSync(pvDir, { recursive: true, force: true });
   });
 
-  const stateOf = async () => fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   // Поиск по настоящему хендлу возможен только в админском виде.
   const adminStateOf = async () =>
     fetch(`${PV_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
@@ -3105,55 +3139,45 @@ describe("players are never told about each other", () => {
     expect(request!.text).toMatch(/Клетка: \d+/);
   }, 30_000);
 
-  it("does not announce a prize to the group", async () => {
-    /*
-     * Катим пачку, пока не выпадет приз: подвести к нему одним броском
-     * нельзя, ни с одной клетки все шесть граней не ведут на призовую.
-     */
+  it("sends the finish prize privately and only sanitized movement to the group", async () => {
     const player = await newPlayer("@privacy_prize");
+    // All outcomes from 63 reach the finish, so this covers a real private
+    // award and public move without gambling on random prize cells.
+    const move = await fetch(`${PV_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(move.ok).toBe(true);
+    const approval = await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", turns: 1 }),
+    });
+    expect(approval.ok).toBe(true);
+    sent = [];
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          playerId: player.id,
-          admin: "@admin",
-          confirmBonusUse: true,
-          turns: 10,
-        }),
-      });
-      await wait(250);
-      sent = [];
-
-      const sock = await playerSocket(player.id);
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(420);
-        left = (await playerOf(player.id)).turnsApproved ?? 0;
-      }
-      await wait(600);
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("roll:request");
+      await expect
+        .poll(async () => (await playerOf(player.id)).activeBonus?.name)
+        .toBe("МЕГА-КРИСТАЛЛ");
+      await expect
+        .poll(() =>
+          toAdmin().some((m) => /ПОБЕДИТЕЛЬ/.test(m.text) && /МЕГА-КРИСТАЛЛ/.test(m.text))
+        )
+        .toBe(true);
+      await expect.poll(() => toGroup().some((m) => /🎲 63 ➔ <b>64<\/b>/.test(m.text))).toBe(true);
+      expect(
+        toGroup().some((m) =>
+          /ЗАПРОС ХОДА|получил награду|К ВЫДАЧЕ|КРИСТАЛЛ|HAP-|@[A-Za-z0-9_]{3,32}/i.test(m.text)
+        )
+      ).toBe(false);
+    } finally {
       sock.close();
-
-      const now = await playerOf(player.id);
-      if (now.activeBonus) {
-        // Отдельное «получил награду» — только админу. В группу уходит лента ходов.
-        expect(toGroup().some((m) => /получил награду/.test(m.text))).toBe(false);
-        expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(
-          true
-        );
-        expect(toAdmin().some((m) => /получил награду|ПОБЕДИТЕЛЬ/.test(m.text))).toBe(true);
-        return;
-      }
     }
-    throw new Error("за четыре пачки приз ни разу не выпал");
-  }, 120_000);
-
-  it("posts move history to the closed group, not turn requests", async () => {
-    expect(toGroup().some((m) => /ЗАПРОС ХОДА/.test(m.text))).toBe(false);
-    expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(true);
-  });
+  }, 30_000);
 
   it("sends group history through sendGroupMessage", async () => {
     const src = fs.readFileSync(path.resolve(__dirname, "..", "..", "server.ts"), "utf-8");
@@ -3251,7 +3275,8 @@ describe("approval cannot be granted twice", () => {
     if (apDir) fs.rmSync(apDir, { recursive: true, force: true });
   });
 
-  const stateOf = async () => fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+  const stateOf = async () =>
+    fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const adminStateOf = async () =>
     fetch(`${AP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
   const playerOf = async (id: string) => (await stateOf()).players.find((p: any) => p.id === id);
@@ -3517,7 +3542,7 @@ describe("upgrade from a pre-batch state file", () => {
             id: "p_legacy_1",
             name: "@legacy_approved",
             role: "player",
-            cell: 3,
+            cell: 0,
             color: "#00ffaa",
             isOnline: false,
             lastRoll: null,
@@ -3564,6 +3589,7 @@ describe("upgrade from a pre-batch state file", () => {
         INTERNAL_API_SECRET: INTERNAL_SECRET,
         WEB_APP_URL: UP_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_API_ROOT: "http://127.0.0.1:1",
         TELEGRAM_ADMIN_USERNAME: "@e2e_admin",
         LOG_LEVEL: "silent",
       },
@@ -3590,13 +3616,17 @@ describe("upgrade from a pre-batch state file", () => {
   });
 
   it("keeps a live approval worth exactly one roll", async () => {
-    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const p = state.players.find((x: any) => x.id === "p_legacy_1");
     expect(p.turnsApproved).toBe(1);
   });
 
   it("does not invent turns for a player who had none", async () => {
-    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const state = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) =>
+      r.json()
+    );
     const p = state.players.find((x: any) => x.id === "p_legacy_2");
     expect(p.turnsApproved).toBe(0);
   });
@@ -3620,14 +3650,23 @@ describe("upgrade from a pre-batch state file", () => {
     sock.on("roll:result", (d: { steps: number }) => rolls.push(d.steps));
     sock.on("error", (m: string) => errors.push(m));
 
-    sock.emit("roll:request");
-    await wait(600);
-    sock.emit("roll:request");
-    await wait(600);
-    sock.close();
-
-    expect(rolls.length).toBe(1);
-    expect(errors.some((e) => /не ваш ход/i.test(e))).toBe(true);
+    const playerState = async (): Promise<Player> => {
+      const current = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then(
+        (r) => r.json()
+      );
+      return current.players.find((p: Player) => p.id === "p_legacy_1");
+    };
+    try {
+      sock.emit("roll:request");
+      await expect.poll(() => rolls.length).toBe(1);
+      await resolvePendingEvents(sock, playerState);
+      expect((await playerState()).turnsApproved).toBe(0);
+      sock.emit("roll:request");
+      await expect.poll(() => errors.some((e) => /не ваш ход/i.test(e))).toBe(true);
+      expect(rolls.length).toBe(1);
+    } finally {
+      sock.close();
+    }
   }, 25_000);
 });
 
@@ -3642,97 +3681,82 @@ describe("результат хода сообщается игроку", () => 
    * столько раз и пришёл результат.
    */
   /** Гарантированно получить игрока: тест не должен зависеть от соседей. */
-  async function ensurePlayer(name: string): Promise<any> {
-    const existing = (await getState()).players;
-    if (existing.length > 0) return existing[0];
-    const admin = await connect(signToken("admin_user", "admin"));
-    admin.socket!.emit("admin:register_player", { name, color: "#00FFAA" });
-    await wait(700);
-    admin.socket!.close();
-    return (await getState()).players[0];
+  async function registerFixture(name: string): Promise<Player> {
+    const response = await fetch(`${URL}/api/admin/bot-approve-registration`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ username: name, admin: "@admin", deliverBy: "bot" }),
+    });
+    expect(response.ok).toBe(true);
+    const player = (await getAdminState()).players.find((p: Player) => p.name === name);
+    expect(player).toBeTruthy();
+    return player;
+  }
+
+  async function approveAndRollFromStart(player: Player, socket: Socket) {
+    await resolvePendingEvents(socket, async () =>
+      (await getAdminState()).players.find((p: Player) => p.id === player.id)
+    );
+    const moved = await fetch(`${URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 0 }),
+    });
+    expect(moved.ok).toBe(true);
+    const approval = await fetch(`${URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+    });
+    expect(approval.ok).toBe(true);
+    socket.emit("roll:request");
   }
 
   it("присылает turn:outcome после КАЖДОГО броска, включая обычные клетки", async () => {
-    const player = await ensurePlayer("@outcome_actor");
-    expect(player).toBeTruthy();
+    const player = await registerFixture("@outcome_actor");
     const { socket } = await connect(signToken(player.id, "player"));
-
-    const outcomes: any[] = [];
+    const outcomes: Array<{ title: string; body: string; tone: string; footer: string }> = [];
     const rolls: number[] = [];
-    socket!.on("turn:outcome", (d: any) => outcomes.push(d));
-    socket!.on("roll:result", (d: { steps: number }) => rolls.push(d.steps));
-    socket!.on("error", () => {});
-
-    const ROLLS = 5;
-    for (let i = 0; i < ROLLS; i++) {
-      await fetch(`${URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({ playerId: player.id, admin: "@admin", confirmBonusUse: true }),
+    socket!.on("turn:outcome", (outcome) => outcomes.push(outcome));
+    socket!.on("roll:result", (result: { steps: number }) => rolls.push(result.steps));
+    try {
+      for (let i = 1; i <= 5; i++) {
+        await approveAndRollFromStart(player, socket!);
+        await expect.poll(() => outcomes.length).toBe(i);
+        await expect.poll(() => rolls.length).toBe(i);
+      }
+      outcomes.forEach((outcome, i) => {
+        expect(outcome.title).toBe(`ВЫПАЛО ${rolls[i]}`);
+        expect(rolls[i]).toBeGreaterThanOrEqual(1);
+        expect(rolls[i]).toBeLessThanOrEqual(6);
+        expect(outcome.body.length).toBeGreaterThan(10);
+        expect(["good", "bad", "neutral"]).toContain(outcome.tone);
+        expect(outcome.footer.length).toBeGreaterThan(0);
       });
-      socket!.emit("roll:request");
-      await wait(400);
-    }
-    await wait(400);
-    socket!.close();
-
-    // Ключевое утверждение: результатов ровно столько же, сколько бросков.
-    expect(rolls.length).toBeGreaterThan(0);
-    expect(outcomes.length).toBe(rolls.length);
-
-    for (const o of outcomes) {
-      expect(typeof o.title).toBe("string");
-      expect(o.title).toMatch(/^ВЫПАЛО [1-6]$/);
-      // Пустого описания не бывает — молчание читается как сбой.
-      expect(o.body.length).toBeGreaterThan(10);
-      expect(["good", "bad", "neutral"]).toContain(o.tone);
-      expect(typeof o.footer).toBe("string");
-      expect(o.footer.length).toBeGreaterThan(0);
+    } finally {
+      socket?.close();
     }
   }, 30_000);
 
   it("не отдаёт результат чужого хода", async () => {
-    await ensurePlayer("@outcome_actor");
-    if ((await getState()).players.length < 2) {
-      // Второй игрок нужен для проверки адресности.
-      const admin = await connect(signToken("admin_user", "admin"));
-      admin.socket!.emit("admin:register_player", {
-        name: "@outcome_spy",
-        color: "#FF0000",
-      });
-      await wait(700);
-      admin.socket!.close();
-    }
-
-    const fresh = await getState();
-    expect(fresh.players.length).toBeGreaterThanOrEqual(2);
-    const actor = fresh.players[0];
-    const spy = fresh.players[1];
-
+    const actor = await registerFixture("@outcome_private_actor");
+    const observer = await registerFixture("@outcome_private_observer");
+    expect(actor.id).not.toBe(observer.id);
     const actorConn = await connect(signToken(actor.id, "player"));
-    const spyConn = await connect(signToken(spy.id, "player"));
-
-    const mine: any[] = [];
-    const theirs: any[] = [];
-    actorConn.socket!.on("turn:outcome", (d: any) => mine.push(d));
-    spyConn.socket!.on("turn:outcome", (d: any) => theirs.push(d));
-    actorConn.socket!.on("error", () => {});
-    spyConn.socket!.on("error", () => {});
-
-    await fetch(`${URL}/api/admin/bot-approve-turn`, {
-      method: "POST",
-      headers: internalHeaders,
-      body: JSON.stringify({ playerId: actor.id, admin: "@admin", confirmBonusUse: true }),
-    });
-    actorConn.socket!.emit("roll:request");
-    await wait(800);
-
-    actorConn.socket!.close();
-    spyConn.socket!.close();
-
-    expect(mine.length).toBe(1);
-    // Соседний игрок не должен знать ни выпавшего числа, ни приза.
-    expect(theirs.length).toBe(0);
+    const observerConn = await connect(signToken(observer.id, "player"));
+    const mine: unknown[] = [];
+    const theirs: unknown[] = [];
+    actorConn.socket!.on("turn:outcome", (outcome) => mine.push(outcome));
+    observerConn.socket!.on("turn:outcome", (outcome) => theirs.push(outcome));
+    try {
+      await approveAndRollFromStart(actor, actorConn.socket!);
+      await expect.poll(() => mine.length).toBe(1);
+      await wait(300);
+      expect(theirs).toEqual([]);
+    } finally {
+      actorConn.socket?.close();
+      observerConn.socket?.close();
+    }
   }, 30_000);
 });
 

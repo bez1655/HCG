@@ -140,10 +140,7 @@ describe("нормализация логина", () => {
  * заметили бы это только по жалобе.
  */
 describe("формат обмена с сервером", () => {
-  const serverSource = fs.readFileSync(
-    path.resolve(__dirname, "..", "..", "server.ts"),
-    "utf-8"
-  );
+  const serverSource = fs.readFileSync(path.resolve(__dirname, "..", "..", "server.ts"), "utf-8");
 
   it("сервер пишет тот же файл, что читает бот", () => {
     expect(serverSource).toMatch(/pending-credentials\.json/);
