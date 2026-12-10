@@ -3542,7 +3542,7 @@ describe("upgrade from a pre-batch state file", () => {
             id: "p_legacy_1",
             name: "@legacy_approved",
             role: "player",
-            cell: 3,
+            cell: 0,
             color: "#00ffaa",
             isOnline: false,
             lastRoll: null,
@@ -3655,14 +3655,23 @@ describe("upgrade from a pre-batch state file", () => {
     sock.on("roll:result", (d: { steps: number }) => rolls.push(d.steps));
     sock.on("error", (m: string) => errors.push(m));
 
-    sock.emit("roll:request");
-    await wait(600);
-    sock.emit("roll:request");
-    await wait(600);
-    sock.close();
-
-    expect(rolls.length).toBe(1);
-    expect(errors.some((e) => /не ваш ход/i.test(e))).toBe(true);
+    const playerState = async (): Promise<Player> => {
+      const current = await fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then(
+        (r) => r.json()
+      );
+      return current.players.find((p: Player) => p.id === "p_legacy_1");
+    };
+    try {
+      sock.emit("roll:request");
+      await expect.poll(() => rolls.length).toBe(1);
+      await resolvePendingEvents(sock, playerState);
+      expect((await playerState()).turnsApproved).toBe(0);
+      sock.emit("roll:request");
+      await expect.poll(() => errors.some((e) => /не ваш ход/i.test(e))).toBe(true);
+      expect(rolls.length).toBe(1);
+    } finally {
+      sock.close();
+    }
   }, 25_000);
   it("preserves old appearance on login and persists the new one before acknowledging", async () => {
     const id = "p_legacy_2";
