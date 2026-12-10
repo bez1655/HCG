@@ -10,6 +10,7 @@ interface CellComponentProps {
   getCellColor: (type: CellType) => string;
   onClick: () => void;
   onDragEnd: (event: any, info: any) => void;
+  onDrag?: (event: any, info: any) => void;
   calibrationMode: boolean;
   isDropBox?: boolean;
 }
@@ -65,6 +66,7 @@ const CellComponent = React.memo(
     getCellColor,
     onClick,
     onDragEnd,
+    onDrag,
     calibrationMode,
     isDropBox = false,
   }: CellComponentProps) => {
@@ -79,6 +81,7 @@ const CellComponent = React.memo(
         onClick={onClick}
         drag={isDraggable ? true : false}
         dragMomentum={false}
+        onDrag={onDrag}
         onDragEnd={onDragEnd}
       >
         {calibrationMode ? (

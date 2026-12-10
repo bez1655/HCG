@@ -17,6 +17,7 @@ interface PlayerCabinetProps {
   prizes: PrizeRecord[];
   onClose: () => void;
   onUpdateSkin?: (chipImage: string, color: string) => void;
+  initialTab?: "prizes" | "badges" | "skins" | "hero";
 }
 
 export default function PlayerCabinet({
@@ -25,8 +26,9 @@ export default function PlayerCabinet({
   prizes,
   onClose,
   onUpdateSkin,
+  initialTab = "prizes",
 }: PlayerCabinetProps) {
-  const [tab, setTab] = useState<"prizes" | "badges" | "skins" | "hero">("prizes");
+  const [tab, setTab] = useState<"prizes" | "badges" | "skins" | "hero">(initialTab);
   if (me) ensurePlayerRpg(me);
   const achievements = me ? getPlayerAchievements(me, gameState) : [];
   const rows = [...prizes].filter((r) => r.name !== "Ключ ядра").reverse();

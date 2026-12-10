@@ -1279,22 +1279,13 @@ export default function BoardView({
                 getCellColor={getCellColor}
                 calibrationMode={isCalibrationActive}
                 isDropBox={DROP_BOX_CELL_IDS.includes(cell.id)}
-                boardElement={boardRef.current}
-                onCalibrateMove={(cellId, x, y) => {
-                  setLiveDragMap((prev) => ({ ...prev, [cellId]: { x, y } }));
-                }}
-                onCalibrateEnd={(cellId, x, y) => {
-                  setLiveDragMap((prev) => {
-                    const next = { ...prev };
-                    delete next[cellId];
-                    return next;
-                  });
-                  onCalibrateCell({
-                    cellId,
-                    x: parseFloat(x.toFixed(2)),
-                    y: parseFloat(y.toFixed(2)),
-                  });
-                  onSelectCalibrationCell?.(cellId);
+                onDrag={(_event, info) => {
+                  if (!isCalibrationActive || !boardRef.current) return;
+                  const rect = boardRef.current.getBoundingClientRect();
+                  if (!rect.width || !rect.height) return;
+                  const x = Math.max(0, Math.min(100, ((info.point.x - window.scrollX - rect.left) / rect.width) * 100));
+                  const y = Math.max(0, Math.min(100, ((info.point.y - window.scrollY - rect.top) / rect.height) * 100));
+                  setLiveDragMap((prev) => ({ ...prev, [cell.id]: { x, y } }));
                 }}
                 onClick={() => {
                   playSound("click");
@@ -1305,12 +1296,17 @@ export default function BoardView({
                     setSelectedCell(cell);
                   }
                 }}
-                onDragEnd={(e: any, info: any) => {
-                  if (!isCalibrationActive) return;
-                  if (!boardRef.current) return;
+                onDragEnd={(_event, info) => {
+                  setLiveDragMap((prev) => {
+                    const next = { ...prev };
+                    delete next[cell.id];
+                    return next;
+                  });
+                  if (!isCalibrationActive || !boardRef.current) return;
                   const rect = boardRef.current.getBoundingClientRect();
-                  const xPercent = ((info.point.x - rect.left) / rect.width) * 100;
-                  const yPercent = ((info.point.y - rect.top) / rect.height) * 100;
+                  if (!rect.width || !rect.height) return;
+                  const xPercent = ((info.point.x - window.scrollX - rect.left) / rect.width) * 100;
+                  const yPercent = ((info.point.y - window.scrollY - rect.top) / rect.height) * 100;
 
                   const boundedX = Math.max(0, Math.min(100, xPercent));
                   const boundedY = Math.max(0, Math.min(100, yPercent));
@@ -2101,8 +2097,9 @@ export default function BoardView({
           gameState={gameState}
           prizes={me?.prizeLog || []}
           onClose={() => setIsCabinetOpen(false)}
-          onUpdateSkin={onUpdateSkin}
-          onUpdateHero={onUpdateHero}
+          onUpdateSkin={
+            onUpdateSkin ?? (onUpdateHero ? (chipImage, color) => onUpdateHero({ chipImage, color }) : undefined)
+          }
           initialTab={cabinetTab}
         />
       )}
