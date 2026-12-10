@@ -154,7 +154,7 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
    * otherwise restart the whole sequence mid-roll.
    */
   const doneRef = useRef(onDone);
-  doneRef.current = onDone;
+  useEffect(() => { doneRef.current = onDone; }, [onDone]);
   const firedRef = useRef(false);
 
   // A face the server should never send still has to render something.
