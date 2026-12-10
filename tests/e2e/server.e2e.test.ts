@@ -3190,60 +3190,45 @@ describe("players are never told about each other", () => {
     expect(request!.text).toMatch(/Клетка: \d+/);
   }, 30_000);
 
-  it("does not announce a prize to the group", async () => {
-    /*
-     * Катим пачку, пока не выпадет приз: подвести к нему одним броском
-     * нельзя, ни с одной клетки все шесть граней не ведут на призовую.
-     */
+  it("sends the finish prize privately and only sanitized movement to the group", async () => {
     const player = await newPlayer("@privacy_prize");
+    // All outcomes from 63 reach the finish, so this covers a real private
+    // award and public move without gambling on random prize cells.
+    const move = await fetch(`${PV_URL}/api/admin/set-player-cell`, {
+      method: "POST",
+      headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+      body: JSON.stringify({ playerId: player.id, cell: 63 }),
+    });
+    expect(move.ok).toBe(true);
+    const approval = await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({ playerId: player.id, admin: "@admin", manualGrant: true, turns: 1 }),
+    });
+    expect(approval.ok).toBe(true);
+    sent = [];
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await fetch(`${PV_URL}/api/admin/bot-approve-turn`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          playerId: player.id,
-          admin: "@admin",
-          confirmBonusUse: true,
-          manualGrant: true,
-          turns: 10,
-        }),
-      });
-      await wait(250);
-      sent = [];
-
-      const sock = await playerSocket(player.id);
-      let left = 10;
-      for (let guard = 0; guard < 20 && left > 0; guard++) {
-        sock.emit("roll:request");
-        await wait(420);
-        left = (await playerOf(player.id)).turnsApproved ?? 0;
-      }
-      await wait(600);
+    const sock = await playerSocket(player.id);
+    try {
+      sock.emit("roll:request");
+      await expect
+        .poll(async () => (await playerOf(player.id)).activeBonus?.name)
+        .toBe("МЕГА-КРИСТАЛЛ");
+      await expect
+        .poll(() =>
+          toAdmin().some((m) => /ПОБЕДИТЕЛЬ/.test(m.text) && /МЕГА-КРИСТАЛЛ/.test(m.text))
+        )
+        .toBe(true);
+      await expect.poll(() => toGroup().some((m) => /🎲 63 ➔ <b>64<\/b>/.test(m.text))).toBe(true);
+      expect(
+        toGroup().some((m) =>
+          /ЗАПРОС ХОДА|получил награду|К ВЫДАЧЕ|КРИСТАЛЛ|HAP-|@[A-Za-z0-9_]{3,32}/i.test(m.text)
+        )
+      ).toBe(false);
+    } finally {
       sock.close();
-
-      const now = await playerOf(player.id);
-      if (now.activeBonus) {
-        // Отдельное «получил награду» — только админу. В группу уходит лента ходов.
-        expect(
-          toGroup().some((m) =>
-            /получил награду|К ВЫДАЧЕ|КРИСТАЛЛ|HAP-|@[A-Za-z0-9_]{3,32}/i.test(m.text)
-          )
-        ).toBe(false);
-        expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(
-          true
-        );
-        expect(toAdmin().some((m) => /получил награду|ПОБЕДИТЕЛЬ/.test(m.text))).toBe(true);
-        return;
-      }
     }
-    throw new Error("за четыре пачки приз ни разу не выпал");
-  }, 120_000);
-
-  it("posts move history to the closed group, not turn requests", async () => {
-    expect(toGroup().some((m) => /ЗАПРОС ХОДА/.test(m.text))).toBe(false);
-    expect(toGroup().some((m) => /📜/.test(m.text) || /ХОД|СЕРИЯ ХОДОВ/.test(m.text))).toBe(true);
-  });
+  }, 30_000);
 
   it("sends group history through sendGroupMessage", async () => {
     const src = fs.readFileSync(path.resolve(__dirname, "..", "..", "server.ts"), "utf-8");
