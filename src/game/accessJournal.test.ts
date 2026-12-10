@@ -27,10 +27,14 @@ describe("accessJournal & multi-account control", () => {
         telegramUsername: "legit_boss",
         role: "player",
         cell: 10,
+        color: "#00ffaa",
+        isOnline: false,
+        lastRoll: null,
+        skipNextTurn: false,
         turnsApproved: 3,
         createdAt: 1700000000000,
         lastSeenAt: 1700000050000,
-      } as Player,
+      },
       {
         id: "p2",
         name: "@regular_guy",
@@ -38,10 +42,14 @@ describe("accessJournal & multi-account control", () => {
         telegramUsername: "regular_guy",
         role: "player",
         cell: 5,
+        color: "#00ffaa",
+        isOnline: false,
+        lastRoll: null,
+        skipNextTurn: false,
         turnsApproved: 1,
         createdAt: 1700000010000,
         lastSeenAt: 1700000060000,
-      } as Player,
+      },
     ];
 
     mockPending = [
