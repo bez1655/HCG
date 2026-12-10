@@ -66,6 +66,8 @@ export interface Player {
    * человек вернулся, фишка снова на месте.
    */
   lastSeenAt?: number;
+  /** Registration timestamp; absent in legacy records. */
+  createdAt?: number;
   lastRoll: number | null;
   skipNextTurn: boolean;
   turnRequested?: boolean;
