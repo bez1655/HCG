@@ -672,6 +672,7 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
         alias: string | null;
         cell: number;
         requested: number;
+        requestId?: string;
         blockingBonus: string | null;
       }>;
       unredeemedPrizes?: Array<{ name: string; alias: string | null; prize: string }>;
@@ -731,6 +732,7 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
     // Запросы ходов — отдельными сообщениями с кнопками, иначе решить их
     // прямо отсюда было бы нельзя.
     for (const t of turns.slice(0, 10)) {
+      if (!t.requestId) continue;
       await ctx.reply(
         `🎲 <b>ЗАПРОС ХОДА</b> от <b>${who(t)}</b>\n` +
           `Клетка: ${t.cell} · просит: <b>${t.requested}</b> ${pluralizeTurns(t.requested)}` +
@@ -744,13 +746,13 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
             [
               Markup.button.callback(
                 `🟢 Одобрить ${t.requested} ${pluralizeTurns(t.requested)}`.slice(0, 60),
-                `approve_turn:${t.id}:${t.requested}`
+                `approve_turn:${t.requestId}:${t.requested}`
               ),
-              Markup.button.callback("🔴 Отклонить", `reject_turn:${t.id}`),
+              Markup.button.callback("🔴 Отклонить", `reject_turn:${t.requestId}`),
             ],
             [1, 2, 3, 5]
               .filter((n) => n !== t.requested)
-              .map((n) => Markup.button.callback(`${n}`, `approve_turn:${t.id}:${n}`)),
+              .map((n) => Markup.button.callback(`${n}`, `approve_turn:${t.requestId}:${n}`)),
           ]),
         }
       );
@@ -918,20 +920,8 @@ bot.command("turns", adminManager.middleware(), async (ctx) => {
       );
     }
 
-    // 409 — у игрока неиспользованный приз. Предлагаем ту же кнопку, что и
-    // при обычном запросе, вместо молчаливого отказа.
     if (res.status === 409) {
-      return ctx.reply(`⚠️ ${escapeHtml(data.error || "Требуется подтверждение бонуса")}`, {
-        parse_mode: "HTML",
-        ...Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              `✅ Бонус выдан — одобрить ${turns} ${pluralizeTurns(turns)}`,
-              `approve_turn_bonus:${playerName}:${turns}`
-            ),
-          ],
-        ]),
-      });
+      return ctx.reply(`⚠️ ${escapeHtml(data.error || "Требуется выдача приза")}\nСначала /redeem, затем повторите /turns.`, { parse_mode: "HTML" });
     }
 
     return ctx.reply(`❌ ${escapeHtml(data.error || "Не удалось выдать ходы")}`, {
@@ -1263,7 +1253,23 @@ bot.command("history", adminManager.middleware(), async (ctx) => {
 bot.command("prizes", adminManager.middleware(), async (ctx) => {
   const target = ctx.message.text.replace(/^\/prizes(@\S+)?\s*/i, "").trim();
   if (!target) {
-    return ctx.reply("Использование: /prizes <@хендл или Псевдоним>");
+    try {
+      const res = await internalFetch("/api/admin/pending-summary");
+      if (!res.ok) return ctx.reply("❌ Не удалось получить список призов.");
+      const data = (await res.json()) as { unredeemedPrizes?: Array<{ name: string; alias: string | null; prize: string; promoCode?: string }> };
+      const list = data.unredeemedPrizes || [];
+      if (!list.length) return ctx.reply("🎁 Невыданных призов нет.");
+      await ctx.reply(`🎁 Невыданных призов: ${list.length}`);
+      for (let i = 0; i < list.length; i += 10) {
+        const lines = list.slice(i, i + 10).map((p, index) =>
+          `${i + index + 1}. <b>${escapeHtml(p.alias || p.name)}</b> (${escapeHtml(p.name)}) — ${escapeHtml(p.prize)}${p.promoCode ? ` · ${escapeHtml(p.promoCode)}` : ""}`
+        );
+        await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+      }
+      return ctx.reply("Выдать приз: /redeem <игрок> [код]");
+    } catch {
+      return ctx.reply("⚠️ Не удалось получить список призов.");
+    }
   }
   try {
     const res = await internalFetch(`/api/admin/player-prizes?target=${encodeURIComponent(target)}`);
@@ -1799,7 +1805,8 @@ bot.action(/approve_turn:(.+)/, async (ctx) => {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
-  await handleTurnApproval(ctx, playerId, adminName, false, turns);
+  if (!/^rq_[a-f0-9]{24}$/.test(playerId)) return ctx.answerCbQuery("Заявка устарела. Откройте /requests.", { show_alert: true });
+  await handleTurnApproval(ctx, playerId, adminName, false, turns, true);
 });
 
 // Same as above, but the admin has confirmed the outstanding prize was handed
@@ -1812,7 +1819,8 @@ bot.action(/approve_turn_bonus:(.+)/, async (ctx) => {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
-  await handleTurnApproval(ctx, playerId, adminName, true, turns);
+  if (!/^rq_[a-f0-9]{24}$/.test(playerId)) return ctx.answerCbQuery("Заявка устарела. Используйте /redeem и /requests.", { show_alert: true });
+  await handleTurnApproval(ctx, playerId, adminName, true, turns, true);
 });
 
 async function handleTurnApproval(
@@ -1835,7 +1843,7 @@ async function handleTurnApproval(
         admin: adminName,
         confirmBonusUse,
         turns,
-        requireRequest: requireRequest ?? !confirmBonusUse,
+        requireRequest: requireRequest ?? true,
       }),
     });
 
@@ -1914,6 +1922,8 @@ bot.action(/reject_turn:(.+)/, async (ctx) => {
   if (!adminManager.isAdmin(ctx.from.username)) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
+
+  if (!/^rq_[a-f0-9]{24}$/.test(playerId)) return ctx.answerCbQuery("Заявка устарела. Откройте /requests.", { show_alert: true });
 
   /*
    * Раньше кнопка ТОЛЬКО переписывала текст сообщения.
