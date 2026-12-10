@@ -115,9 +115,43 @@ export const CYBER_NEON_COLORS: CyberColor[] = [
   { hex: "#eab308", name: "Кибер-Золото", glow: "rgba(234,179,8,0.8)" },
 ];
 
+/** Accept only local catalog assets; legacy PNG paths resolve to their SVG equivalents. */
+export function normalizeChipImage(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 256) return undefined;
+  const clean = value.split(/[?#]/, 1)[0].toLowerCase().replace(/\.png$/, ".svg");
+  return CYBER_SKINS.find((skin) => skin.src === clean)?.src;
+}
+
+export function normalizeSkinColor(value: unknown): string | undefined {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+export interface AppearancePatch {
+  chipImage?: string;
+  color?: string;
+}
+
+/** Validate the entire appearance update before mutating any player fields. */
+export function parseAppearancePatch(raw: unknown): AppearancePatch | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = raw as Record<string, unknown>;
+  const patch: AppearancePatch = {};
+  if (data.chipImage !== undefined) {
+    const chipImage = normalizeChipImage(data.chipImage);
+    if (!chipImage) return null;
+    patch.chipImage = chipImage;
+  }
+  if (data.color !== undefined) {
+    const color = normalizeSkinColor(data.color);
+    if (!color) return null;
+    patch.color = color;
+  }
+  return patch;
+}
+
 export function getSkinBySrc(src?: string): CyberSkin {
-  if (!src) return CYBER_SKINS[0];
-  const clean = src.split("?")[0].toLowerCase();
-  const found = CYBER_SKINS.find((s) => s.src.toLowerCase() === clean);
-  return found || CYBER_SKINS[0];
+  const clean = normalizeChipImage(src);
+  return CYBER_SKINS.find((skin) => skin.src === clean) || CYBER_SKINS[0];
 }

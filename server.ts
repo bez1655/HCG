@@ -23,7 +23,12 @@ import { keepBetterPrize, isBlockingShopPrize } from "./src/game/prizes";
 import { generateDropBoxOptions, issueDropCoupon } from "./src/game/dropBoxes.server";
 import { playerForViewer, visiblePlayerId } from "./src/game/publicPlayer.server";
 import { cryptoDice } from "./src/game/rpgRng";
-import { getSkinBySrc } from "./src/game/skins";
+import {
+  CYBER_SKINS,
+  getSkinBySrc,
+  normalizeChipImage,
+  parseAppearancePatch,
+} from "./src/game/skins";
 import { pickAlias, publicName, isHorrorAlias, takenHorrorNames } from "./src/game/aliases";
 import { findMentions } from "./src/game/mentions";
 import {
@@ -262,9 +267,6 @@ initAccessJournal(
   () => listRegistrationRequests()
 );
 
-/** Сколько моделей фишек лежит в public/chips/. */
-const CHIP_COUNT = 13;
-
 /**
  * Выдать игроку фишку, по возможности не занятую другими.
  *
@@ -277,18 +279,10 @@ const CHIP_COUNT = 13;
  * случайному выбору — это честнее, чем отказать в регистрации.
  */
 function getRandomChipImage(taken: Iterable<string | undefined> = []): string {
-  const used = new Set(taken);
-  const free: string[] = [];
-
-  for (let i = 1; i <= CHIP_COUNT; i++) {
-    const chip = `/chips/chip_${i}.svg`;
-    if (!used.has(chip)) free.push(chip);
-  }
-
-  const pool =
-    free.length > 0
-      ? free
-      : Array.from({ length: CHIP_COUNT }, (_, i) => `/chips/chip_${i + 1}.svg`);
+  const used = new Set(Array.from(taken, normalizeChipImage));
+  const catalog = CYBER_SKINS.map((skin) => skin.src);
+  const free = catalog.filter((chip) => !used.has(chip));
+  const pool = free.length > 0 ? free : catalog;
   return pool[crypto.randomInt(0, pool.length)];
 }
 
@@ -1760,13 +1754,17 @@ async function start() {
   if (gameState && gameState.players) {
     let chipAssigned = false;
     gameState.players.forEach((p) => {
-      if (!p.chipImage) {
+      const canonical = normalizeChipImage(p.chipImage);
+      if (canonical && canonical !== p.chipImage) {
+        p.chipImage = canonical;
+        chipAssigned = true;
+      } else if (!p.chipImage) {
         p.chipImage = getRandomChipImage(takenChips());
         chipAssigned = true;
       }
     });
     if (chipAssigned) {
-      log.info("Chips: Assigned random chip model images to players missing chipImage.");
+      log.info("Chips: Normalized legacy paths and assigned missing chip images.");
     }
   }
 
@@ -4259,6 +4257,11 @@ async function start() {
         return;
       }
       const updated = parsed.data;
+      const appearance = parseAppearancePatch(updated);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       const p = gameState.players.find((pl) => pl.id === updated.id);
       if (!p) {
         socket.emit("error", "Игрок не найден.");
@@ -4267,9 +4270,8 @@ async function start() {
       {
         const oldCell = p.cell;
         p.cell = Math.min(64, Math.max(0, Math.floor(Number(updated.cell))));
-        if (updated.color && /^#[0-9A-Fa-f]{6}$/.test(updated.color)) p.color = updated.color;
+        Object.assign(p, appearance);
         if (updated.name) p.name = updated.name;
-        if (updated.chipImage) p.chipImage = updated.chipImage;
 
         addLog({
           id: "admin_upd_" + Date.now(),
@@ -4301,6 +4303,11 @@ async function start() {
         return;
       }
       const reg = parsedReg.data;
+      const appearance = parseAppearancePatch(reg);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       const playerId = "p_" + Date.now() + "_" + Math.floor(Math.random() * 100);
       const newPlayer: Player = {
         id: playerId,
@@ -4310,8 +4317,8 @@ async function start() {
         alias: pickAlias(takenAliases()),
         role: "player",
         cell: 0,
-        color: reg.color,
-        chipImage: reg.chipImage || getRandomChipImage(takenChips()),
+        color: appearance.color ?? reg.color,
+        chipImage: appearance.chipImage ?? getRandomChipImage(takenChips()),
         isOnline: false,
         lastRoll: null,
         skipNextTurn: false,
@@ -4600,27 +4607,18 @@ async function start() {
         socket.emit("error", "Вы не авторизованы.");
         return;
       }
-      if (typeof raw !== "object" || raw === null) {
-        socket.emit("error", "Неверный формат данных.");
+      const appearance = parseAppearancePatch(raw);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
         return;
       }
-      const data = raw as { chipImage?: string; color?: string };
       const p = gameState.players.find((pl) => pl.id === targetId);
       if (!p) return;
 
-      let changed = false;
-      if (typeof data.chipImage === "string") {
-        const cleanPath = data.chipImage.split("?")[0];
-        if (/^\/chips\/chip_(1[0-3]|[1-9])\.svg$/.test(cleanPath)) {
-          p.chipImage = data.chipImage;
-          changed = true;
-        }
-      }
-
-      if (typeof data.color === "string" && /^#[0-9a-fA-F]{6}$/.test(data.color)) {
-        p.color = data.color;
-        changed = true;
-      }
+      const changed =
+        (appearance.chipImage !== undefined && appearance.chipImage !== p.chipImage) ||
+        (appearance.color !== undefined && appearance.color !== p.color);
+      if (changed) Object.assign(p, appearance);
 
       if (changed) {
         const skin = getSkinBySrc(p.chipImage);
@@ -4655,7 +4653,11 @@ async function start() {
       const p = gameState.players.find((pl) => pl.id === targetId);
       if (!p) return;
 
-      ensurePlayerRpg(p);
+      const appearance = parseAppearancePatch(raw);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       let changed = false;
 
       // 1. Аватар героя
@@ -4670,8 +4672,10 @@ async function start() {
       // 2. Класс героя и пересчет характеристик
       if (
         typeof data.characterClass === "string" &&
-        ["picker", "courier", "clerk", "analyst"].includes(data.characterClass)
+        ["picker", "courier", "clerk", "analyst"].includes(data.characterClass) &&
+        p.characterClass !== data.characterClass
       ) {
+        ensurePlayerRpg(p);
         p.characterClass = data.characterClass as any;
         const baseStats = CLASS_STATS[p.characterClass!] || { str: 2, int: 2, lck: 2 };
         const lvlBonus = Math.max(0, (p.characterLevel || 1) - 1);
@@ -4683,18 +4687,12 @@ async function start() {
         changed = true;
       }
 
-      // 3. Фишка
-      if (typeof data.chipImage === "string") {
-        const cleanPath = data.chipImage.split("?")[0];
-        if (/^\/chips\/chip_(1[0-3]|[1-9])\.svg$/.test(cleanPath)) {
-          p.chipImage = data.chipImage;
-          changed = true;
-        }
-      }
-
-      // 4. Неоновый цвет
-      if (typeof data.color === "string" && /^#[0-9a-fA-F]{6}$/.test(data.color)) {
-        p.color = data.color;
+      // 3–4. Внешность не должна пересчитывать RPG-характеристики.
+      if (
+        (appearance.chipImage !== undefined && appearance.chipImage !== p.chipImage) ||
+        (appearance.color !== undefined && appearance.color !== p.color)
+      ) {
+        Object.assign(p, appearance);
         changed = true;
       }
 

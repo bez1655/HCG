@@ -1,4 +1,5 @@
 import React from "react";
+import { normalizeChipImage, normalizeSkinColor } from "../game/skins";
 
 /**
  * Фишка игрока, раскрашенная в его цвет.
@@ -77,13 +78,22 @@ interface ChipImageProps {
 }
 
 const ChipImage = React.memo(({ src, color, label, className, style }: ChipImageProps) => {
-  const [markup, setMarkup] = React.useState<string | null>(() => cache.get(src) ?? null);
-  const [failed, setFailed] = React.useState(false);
+  const safeSrc = normalizeChipImage(src);
+  const safeColor = normalizeSkinColor(color) ?? "#00ffaa";
+  const [markup, setMarkup] = React.useState<string | null>(() =>
+    safeSrc ? (cache.get(safeSrc) ?? null) : null
+  );
+  const [failed, setFailed] = React.useState(!safeSrc);
 
   React.useEffect(() => {
     let alive = true;
 
-    const ready = cache.get(src);
+    if (!safeSrc) {
+      setMarkup(null);
+      setFailed(true);
+      return;
+    }
+    const ready = cache.get(safeSrc);
     if (ready) {
       setMarkup(ready);
       setFailed(false);
@@ -93,7 +103,7 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
     setMarkup(null);
     setFailed(false);
 
-    loadChip(src)
+    loadChip(safeSrc)
       .then((text) => {
         if (alive) setMarkup(text);
       })
@@ -106,7 +116,7 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
     return () => {
       alive = false;
     };
-  }, [src]);
+  }, [safeSrc]);
 
   // Цвет подставляется прямо в разметку, а не через CSS-переменную.
   //
@@ -118,13 +128,13 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
   const painted = React.useMemo(() => {
     if (!markup) return null;
     return markup
-      .replace(/var\(--chip-glow,\s*#[0-9a-f]{3,8}\)/gi, color)
-      .replace(/var\(--chip-glow-2,\s*#[0-9a-f]{3,8}\)/gi, darken(color));
-  }, [markup, color]);
+      .replace(/var\(--chip-glow,\s*#[0-9a-f]{3,8}\)/gi, safeColor)
+      .replace(/var\(--chip-glow-2,\s*#[0-9a-f]{3,8}\)/gi, darken(safeColor));
+  }, [markup, safeColor]);
 
   const glow = {
-    ["--chip-glow" as string]: color,
-    ["--chip-glow-2" as string]: darken(color),
+    ["--chip-glow" as string]: safeColor,
+    ["--chip-glow-2" as string]: darken(safeColor),
     ...style,
   } as React.CSSProperties;
 
@@ -138,8 +148,8 @@ const ChipImage = React.memo(({ src, color, label, className, style }: ChipImage
         title={label}
       >
         <svg viewBox="0 0 512 512" width="100%" height="100%">
-          <circle cx="256" cy="256" r="200" fill="#0d1117" stroke={color} strokeWidth="24" />
-          <circle cx="256" cy="256" r="110" fill={color} opacity="0.85" />
+          <circle cx="256" cy="256" r="200" fill="#0d1117" stroke={safeColor} strokeWidth="24" />
+          <circle cx="256" cy="256" r="110" fill={safeColor} opacity="0.85" />
         </svg>
       </div>
     );
