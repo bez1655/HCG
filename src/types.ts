@@ -71,6 +71,8 @@ export interface Player {
   lastRoll: number | null;
   skipNextTurn: boolean;
   turnRequested?: boolean;
+  /** Server-generated identifier of the current purchase request. */
+  turnRequestId?: string;
   turnApprovedUntil?: number | null; // Timestamp in ms
   /**
    * How many approved rolls are still unspent.
