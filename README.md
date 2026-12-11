@@ -60,6 +60,21 @@ without them):
 Optional:
 
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_GROUP_CHAT_ID`, `TELEGRAM_ADMIN_USERNAME`
+- `TELEGRAM_INFO_REPORT_CHAT_ID`: optional negative numeric ID of the explicitly approved
+  private admin group for detailed turn-batch reports. Check the
+  members before enabling it. For the existing Log HCG group, set its exact ID
+  here only if it is the approved closed group. The server verifies the numeric
+  ID, group type, and absence of public usernames or a linked channel through
+  Telegram. Raw prize extras are never sent there. After a case is opened, its
+  coupon discount is shown; the code is protected and disclosed only if optional
+  `TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS` lists trusted numeric Telegram admin
+  IDs, the group hides earlier messages from new members, and Telegram confirms
+  that its only participants are allowlisted human administrators and this HCG
+  bot (itself an administrator). If any check fails, the code stays in the
+  administrator's DM. When
+  both chat IDs match, one detailed report replaces the short roll messages;
+  other movement notifications stay unchanged. Without this setting, the
+  existing public-safe movement feed and administrator DMs stay unchanged.
 - `WEB_APP_URL`: public origin, also used for the CORS allow-list
 - `DATA_DIR`: where persistent state is written (defaults to `./data`)
 - `FIREBASE_*`: Firestore configuration
