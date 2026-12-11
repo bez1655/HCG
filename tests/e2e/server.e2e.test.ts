@@ -1296,6 +1296,8 @@ describe("roll reports reach the administrator", () => {
   const RP_URL = `http://127.0.0.1:${RP_PORT}`;
   const ADMIN_HANDLE = "@report_boss";
   const ADMIN_CHAT = 4242;
+  const REPORT_CHAT = -1001234567090;
+  let diceFixture = "";
 
   /** Всё, что сервер отправил в Telegram, по порядку. */
   let sent: Array<{ chat_id: string | number; text: string }> = [];
@@ -1317,6 +1319,30 @@ describe("roll reports reach the administrator", () => {
 
   beforeAll(async () => {
     rpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hcg-report-"));
+    diceFixture = path.join(rpDir, "dice-fixture.json");
+    fs.writeFileSync(diceFixture, "[]");
+    const preload = path.join(rpDir, "report-test-dice.cjs");
+    fs.writeFileSync(
+      preload,
+      `
+      const crypto = require("node:crypto");
+      const fs = require("node:fs");
+      const real = crypto.randomInt;
+      const file = ${JSON.stringify(diceFixture)};
+      crypto.randomInt = (...args) => {
+        if (args.length === 2 && args[0] === 1 && args[1] === 7) {
+          const values = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (values.length > 0) {
+            const next = values.shift();
+            fs.writeFileSync(file, JSON.stringify(values));
+            return next;
+          }
+        }
+        return real(...args);
+      };
+      require("node:module").syncBuiltinESMExports();
+    `
+    );
 
     // Подставной Bot API: отвечает как настоящий и записывает отправленное.
     tgStub = http.createServer((req, res) => {
@@ -1331,7 +1357,10 @@ describe("roll reports reach the administrator", () => {
           }
         }
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, result: { message_id: sent.length } }));
+        const result = req.url?.endsWith("/getChat")
+          ? { id: REPORT_CHAT, type: "supergroup", title: "Test-only reports" }
+          : { message_id: sent.length };
+        res.end(JSON.stringify({ ok: true, result }));
       });
     });
     await new Promise<void>((r) => tgStub.listen(TG_PORT, "127.0.0.1", r));
@@ -1339,7 +1368,7 @@ describe("roll reports reach the administrator", () => {
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = crypto.pbkdf2Sync(ADMIN_PASSWORD, salt, 100000, 32, "sha256").toString("hex");
 
-    rpServer = spawn("node", ["dist/server.cjs"], {
+    rpServer = spawn(process.execPath, ["-r", preload, "dist/server.cjs"], {
       env: {
         ...process.env,
         NODE_ENV: "production",
@@ -1352,6 +1381,8 @@ describe("roll reports reach the administrator", () => {
         WEB_APP_URL: RP_URL,
         TELEGRAM_BOT_TOKEN: BOT_TOKEN,
         TELEGRAM_ADMIN_USERNAME: ADMIN_HANDLE,
+        TELEGRAM_GROUP_CHAT_ID: String(REPORT_CHAT),
+        TELEGRAM_INFO_REPORT_CHAT_ID: String(REPORT_CHAT),
         TELEGRAM_API_ROOT: `http://127.0.0.1:${TG_PORT}`,
         LOG_LEVEL: "silent",
       },
@@ -1622,6 +1653,56 @@ describe("roll reports reach the administrator", () => {
     const now = await playerIn2(player.id);
     expect(text).toContain(`0 ➔ <b>${now.cell}</b>`);
   }, 40_000);
+
+  it.each([4, 1, 2])(
+    "keeps a forced mid-batch drop in the full %i-roll report and sends the group coupon afterwards",
+    async (turns) => {
+      const player = await newPlayer(`@report_drop_batch_${turns}`);
+      const moved = await fetch(`${RP_URL}/api/admin/set-player-cell`, {
+        method: "POST",
+        headers: { ...internalHeaders, Authorization: "Bearer " + signToken("admin", "admin") },
+        body: JSON.stringify({ playerId: player.id, cell: 11 }),
+      });
+      expect(moved.ok).toBe(true);
+      await grant(player.id, turns);
+      fs.writeFileSync(diceFixture, JSON.stringify(turns === 4 ? [1, 1, 1, 2] : [1]));
+      sent = [];
+      const play = await playerSocket(player.id);
+      const group = () => sent.filter((msg) => Number(msg.chat_id) === REPORT_CHAT);
+      const groupCoupons = () => group().filter((msg) => msg.text.includes("КУПОН ИЗ КЕЙСА"));
+      try {
+        play.emit("roll:request");
+        await expect.poll(async () => (await playerIn2(player.id)).pendingDropBox?.cellId).toBe(12);
+        play.emit("dropbox:pick", { boxIndex: 0 });
+        await expect
+          .poll(() => toAdmin().some((m) => m.text.includes("КУПОН ИЗ КЕЙСА")))
+          .toBe(true);
+        if (turns > 1) {
+          expect(reports()).toHaveLength(0);
+          expect(groupCoupons()).toHaveLength(0);
+          for (let i = 1; turns === 4 && i < turns; i++) {
+            await wait(430);
+            play.emit("roll:request");
+            await wait(430);
+            await resolvePendingEvents(play, () => playerIn2(player.id));
+          }
+        }
+        await expect.poll(() => reports().length, { timeout: 8500 }).toBe(1);
+        await expect.poll(() => groupCoupons().length).toBe(1);
+        const groupReport = group().findIndex((m) => /^🎲 <b>(ХОД|СЕРИЯ ХОДОВ):/.test(m.text));
+        const groupCoupon = group().findIndex((m) => m.text.includes("КУПОН ИЗ КЕЙСА"));
+        expect(groupReport).toBeGreaterThanOrEqual(0);
+        expect(groupCoupon).toBeGreaterThan(groupReport);
+        expect(groupCoupons()[0].text).not.toContain("HAP-");
+        if (turns === 2) expect((await playerIn2(player.id)).turnsApproved).toBe(1);
+        if (turns === 4) expect(reports()[0].text).toContain(`Бросков: <b>${turns}</b>`);
+      } finally {
+        play.close();
+        fs.writeFileSync(diceFixture, "[]");
+      }
+    },
+    30_000
+  );
 
   it("stays silent until the batch is finished", async () => {
     // После первого броска из трёх админу писать рано.

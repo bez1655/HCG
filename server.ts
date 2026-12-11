@@ -1133,6 +1133,21 @@ const rollReportDebounceTimers = new Map<string, NodeJS.Timeout>();
 
 const rollDeliveryQueues = new Map<string, Promise<void>>();
 
+const pendingRollCouponNotices = new Map<string, Array<() => Promise<void>>>();
+
+function queueCouponAfterRollReport(playerId: string, send: () => Promise<void>): void {
+  if (!pendingRollReports.has(playerId)) {
+    // The full roll report has already been queued or delivered.
+    queueRollDelivery(playerId, send);
+    return;
+  }
+  const pending = pendingRollCouponNotices.get(playerId);
+  if (pending) pending.push(send);
+  else pendingRollCouponNotices.set(playerId, [send]);
+  // The existing finish/inactivity flush drains both queues. Crucially this
+  // does not split a still-active batch when the player opens a case.
+}
+
 function queueRollDelivery(playerId: string, send: () => Promise<void>): void {
   const queued = (rollDeliveryQueues.get(playerId) ?? Promise.resolve())
     .then(send)
@@ -1207,7 +1222,21 @@ function flushRollReport(player: Player, force = false): void {
     sendPrivate: sendPrivateTurnReport,
     sendPublic: sendGroupMessage,
   };
-  queueRollDelivery(player.id, () => deliverRollBatch(delivery));
+  const deferred = pendingRollCouponNotices.get(player.id) ?? [];
+  pendingRollCouponNotices.delete(player.id);
+  queueRollDelivery(player.id, async () => {
+    try {
+      await deliverRollBatch(delivery);
+    } finally {
+      for (const send of deferred) {
+        try {
+          await send();
+        } catch {
+          log.warn("Failed to deliver a coupon notice");
+        }
+      }
+    }
+  });
 }
 
 /** Broadcast the current state to every connected client.
@@ -4326,8 +4355,6 @@ async function start() {
         const dropCell = player.pendingDropBox.cellId;
         const sourceMoveId = player.pendingDropBox.sourceMoveId;
         const issuedAt = Date.now();
-        // Queue the move first if it was still in the debounce window.
-        flushRollReport(player, true);
         player.pendingDropBox = null;
         player.prizeLog = player.prizeLog || [];
         player.prizeLog.push({
@@ -4349,18 +4376,18 @@ async function start() {
           code: chosen.promoCode,
           discountPercent: chosen.discountPercent,
         };
-        queueRollDelivery(player.id, async () => {
-          await Promise.all([
-            sendTelegramMessageToAdmin(
-              formatIssuedCouponReport({ ...couponReport, playerName: player.name }, true),
-              undefined,
-              true
-            ),
-            sendPrivateTurnReport(
-              [formatIssuedCouponReport(couponReport, false)],
-              [formatIssuedCouponReport(couponReport, true)]
-            ),
-          ]);
+        // A private administrator still gets the issued coupon immediately.
+        // The group sees it after the complete roll batch, in issue order.
+        void sendTelegramMessageToAdmin(
+          formatIssuedCouponReport({ ...couponReport, playerName: player.name }, true),
+          undefined,
+          true
+        ).catch(() => log.warn("Failed to deliver a private coupon notice"));
+        queueCouponAfterRollReport(player.id, async () => {
+          await sendPrivateTurnReport(
+            [formatIssuedCouponReport(couponReport, false)],
+            [formatIssuedCouponReport(couponReport, true)]
+          );
         });
 
         addLog({
