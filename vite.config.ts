@@ -2,10 +2,30 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { defineConfig } from "vite";
+import { standaloneStartupCss, standaloneStartupHtml } from "./src/config/standaloneStartupHtml";
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      {
+        name: "hcg-standalone-startup",
+        enforce: "pre",
+        transform(code, id) {
+          if (
+            mode === "standalone" &&
+            id.split("?")[0] === path.resolve(__dirname, "src/index.css")
+          ) {
+            return { code: standaloneStartupCss(code, mode), map: null };
+          }
+        },
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) => standaloneStartupHtml(html, mode),
+        },
+      },
+      react(),
+      tailwindcss(),
+    ],
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "."),

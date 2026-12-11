@@ -8,48 +8,75 @@
  * which is atomic on POSIX filesystems.
  */
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createLogger, errorContext } from "../utils/logger";
 
 const log = createLogger("Storage");
 
-/**
- * Write a file atomically.
- *
- * @param sync Use the blocking variant. Required during shutdown, where the
- *             process may exit before an async callback fires.
- */
-export function atomicWrite(file: string, contents: string, sync = false): Promise<void> | void {
-  const tmp = `${file}.tmp`;
+// A debounced async snapshot must never replace a newer acknowledged write.
+const generations = new Map<string, number>();
+const begin = (file: string): number => {
+  const next = (generations.get(file) ?? 0) + 1;
+  generations.set(file, next);
+  return next;
+};
+const temporary = (file: string) => `${file}.${randomUUID()}.tmp`;
+const discardTemporary = (tmp: string) => {
+  try {
+    fs.unlinkSync(tmp);
+  } catch {
+    // Only the writer's own temporary file is eligible for cleanup.
+  }
+};
 
+/** Atomically replace one local file; throw before commit on write failures. */
+export function atomicWriteSyncChecked(file: string, contents: string): void {
+  const tmp = temporary(file);
+  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, contents, "utf-8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+    begin(file);
+  } catch (error) {
+    discardTemporary(tmp);
+    throw error;
+  }
+}
+
+/** Best-effort writes for existing callers; acknowledged writes use the checked variant above. */
+export function atomicWrite(file: string, contents: string, sync = false): Promise<void> | void {
+  const fail = (err: unknown) =>
+    log.error("Failed to write file", { file: path.basename(file), ...errorContext(err) });
   if (sync) {
     try {
-      fs.writeFileSync(tmp, contents, "utf-8");
-      fs.renameSync(tmp, file);
-    } catch (err) {
-      log.error("Failed to write file", { file: path.basename(file), ...errorContext(err) });
+      atomicWriteSyncChecked(file, contents);
+    } catch (error) {
+      fail(error);
     }
     return;
   }
-
+  const tmp = temporary(file);
+  const generation = begin(file);
   return new Promise<void>((resolve) => {
-    fs.writeFile(tmp, contents, "utf-8", (writeErr) => {
-      if (writeErr) {
-        log.error("Failed to write file", {
-          file: path.basename(file),
-          ...errorContext(writeErr),
-        });
-        return resolve();
-      }
-      fs.rename(tmp, file, (renameErr) => {
-        if (renameErr) {
-          log.error("Failed to replace file", {
-            file: path.basename(file),
-            ...errorContext(renameErr),
-          });
-        }
+    fs.writeFile(tmp, contents, { encoding: "utf-8", flag: "wx", mode: 0o600 }, (error) => {
+      try {
+        if (error) throw error;
+        // The check and rename are one synchronous step. An older queued
+        // rename cannot complete after a newer write has already been accepted.
+        if (generations.get(file) === generation) fs.renameSync(tmp, file);
+        else discardTemporary(tmp);
+      } catch (error) {
+        discardTemporary(tmp);
+        fail(error);
+      } finally {
         resolve();
-      });
+      }
     });
   });
 }

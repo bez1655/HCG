@@ -98,6 +98,34 @@ export const CYBER_SKINS: CyberSkin[] = [
     src: "/chips/chip_13.svg",
     description: "Спутниковый ретранслятор защищённой связи",
   },
+  {
+    id: "chip_14",
+    name: "Хром-джек",
+    icon: "",
+    src: "/chips/chip_14.svg",
+    description: "Тяжёлая бронированная фигурка",
+  },
+  {
+    id: "chip_15",
+    name: "Гоуст-раннер",
+    icon: "",
+    src: "/chips/chip_15.svg",
+    description: "Лёгкая фигурка с плащом",
+  },
+  {
+    id: "chip_16",
+    name: "Фиксер",
+    icon: "",
+    src: "/chips/chip_16.svg",
+    description: "Фигурка оперативника с полевым модулем",
+  },
+  {
+    id: "chip_17",
+    name: "Нетраннер",
+    icon: "",
+    src: "/chips/chip_17.svg",
+    description: "Фигурка сетевого специалиста с антенной",
+  },
 ];
 
 export interface CyberColor {
@@ -115,9 +143,60 @@ export const CYBER_NEON_COLORS: CyberColor[] = [
   { hex: "#eab308", name: "Кибер-Золото", glow: "rgba(234,179,8,0.8)" },
 ];
 
-export function getSkinBySrc(src?: string): CyberSkin {
-  if (!src) return CYBER_SKINS[0];
-  const clean = src.split("?")[0].toLowerCase();
-  const found = CYBER_SKINS.find((s) => s.src.toLowerCase() === clean);
-  return found || CYBER_SKINS[0];
+/** Accept only local catalog assets; legacy PNG paths resolve to their SVG equivalents. */
+export function normalizeChipImage(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 256) return undefined;
+  const clean = value
+    .split(/[?#]/, 1)[0]
+    .toLowerCase()
+    .replace(/\.png$/, ".svg");
+  return CYBER_SKINS.find((skin) => skin.src === clean)?.src;
 }
+
+export function normalizeSkinColor(value: unknown): string | undefined {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+export interface AppearancePatch {
+  chipImage?: string;
+  color?: string;
+}
+
+/** Validate the entire appearance update before mutating any player fields. */
+export function parseAppearancePatch(raw: unknown): AppearancePatch | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = raw as Record<string, unknown>;
+  const patch: AppearancePatch = {};
+  if (data.chipImage !== undefined) {
+    const chipImage = normalizeChipImage(data.chipImage);
+    if (!chipImage) return null;
+    patch.chipImage = chipImage;
+  }
+  if (data.color !== undefined) {
+    const color = normalizeSkinColor(data.color);
+    if (!color) return null;
+    patch.color = color;
+  }
+  return patch;
+}
+
+export function getSkinBySrc(src?: string): CyberSkin {
+  const clean = normalizeChipImage(src);
+  return CYBER_SKINS.find((skin) => skin.src === clean) || CYBER_SKINS[0];
+}
+
+// Existing stored paths stay unchanged. Cache busting applies to the actual HTTP request only.
+export const CHIP_ASSET_VERSION = "2026-12-01.32-68e997d";
+
+export function chipAssetUrl(src?: string): string {
+  return `${getSkinBySrc(src).src}?v=${CHIP_ASSET_VERSION}`;
+}
+
+export function chipModelUrl(src?: string): string {
+  return `/chips/models/${getSkinBySrc(src).id}.glb?v=${CHIP_ASSET_VERSION}`;
+}
+
+export type SkinUpdateAck =
+  { ok: true; chipImage: string; color: string } | { ok: false; error: string };
