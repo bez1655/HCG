@@ -1,0 +1,57 @@
+name: HCG dependency remediation candidate
+
+on:
+  push:
+    branches: [fix/hcg-stabilization-2026-12-10]
+    paths:
+      - package.json
+      - package-lock.json
+      - bot/package.json
+      - bot/package-lock.json
+      - .github/workflows/hcg-dependency-candidate.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/fix/hcg-stabilization-2026-12-10'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Generate compatible dependency candidates without running scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-candidate/root audit-candidate/bot
+          for scope in root bot; do
+            dir=.
+            if [ "$scope" = bot ]; then dir=bot; fi
+            (
+              cd "$dir"
+              npm audit --json > "$GITHUB_WORKSPACE/audit-candidate/$scope/before.json" || true
+              npm audit fix --package-lock-only --ignore-scripts --no-force > "$GITHUB_WORKSPACE/audit-candidate/$scope/remediation.log" 2>&1 || true
+              cp package.json package-lock.json "$GITHUB_WORKSPACE/audit-candidate/$scope/"
+              npm audit --json > "$GITHUB_WORKSPACE/audit-candidate/$scope/after.json" || true
+              npm ci --ignore-scripts
+            )
+          done
+          git diff -- package.json package-lock.json bot/package.json bot/package-lock.json > audit-candidate/dependencies.patch
+      - name: Preserve candidate for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hcg-dependency-candidate
+          path: audit-candidate/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Enforce security gate on candidate
+        run: |
+          npm audit --audit-level=high
+          npm --prefix bot audit --audit-level=high

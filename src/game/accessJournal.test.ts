@@ -27,10 +27,14 @@ describe("accessJournal & multi-account control", () => {
         telegramUsername: "legit_boss",
         role: "player",
         cell: 10,
+        color: "#00ffaa",
+        isOnline: false,
+        lastRoll: null,
+        skipNextTurn: false,
         turnsApproved: 3,
         createdAt: 1700000000000,
         lastSeenAt: 1700000050000,
-      } as Player,
+      },
       {
         id: "p2",
         name: "@regular_guy",
@@ -38,10 +42,14 @@ describe("accessJournal & multi-account control", () => {
         telegramUsername: "regular_guy",
         role: "player",
         cell: 5,
+        color: "#00ffaa",
+        isOnline: false,
+        lastRoll: null,
+        skipNextTurn: false,
         turnsApproved: 1,
         createdAt: 1700000010000,
         lastSeenAt: 1700000060000,
-      } as Player,
+      },
     ];
 
     mockPending = [
@@ -62,25 +70,50 @@ describe("accessJournal & multi-account control", () => {
     );
   });
 
-  it("extracts client IP from proxy headers correctly", () => {
+  it("ignores forged forwarding headers from an untrusted peer", () => {
     expect(
-      extractClientIp({
-        headers: { "x-forwarded-for": "185.120.30.40, 10.0.0.1" },
-      })
-    ).toBe("185.120.30.40");
+      extractClientIp(
+        {
+          headers: {
+            "x-forwarded-for": "185.120.30.40",
+            "x-real-ip": "95.161.22.33",
+            "cf-connecting-ip": "77.88.99.11",
+          },
+          socket: { remoteAddress: "203.0.113.8" },
+        },
+        ""
+      )
+    ).toBe("203.0.113.8");
+  });
 
+  it("walks forwarded hops only through explicitly trusted peers", () => {
     expect(
-      extractClientIp({
-        headers: { "x-real-ip": "95.161.22.33" },
-      })
-    ).toBe("95.161.22.33");
-
+      extractClientIp(
+        {
+          headers: { "x-forwarded-for": "192.0.2.1, 198.51.100.10, 10.0.0.2" },
+          socket: { remoteAddress: "::ffff:10.0.0.1" },
+        },
+        "10.0.0.1,10.0.0.2"
+      )
+    ).toBe("198.51.100.10");
     expect(
-      extractClientIp({
-        headers: { "cf-connecting-ip": "77.88.99.11" },
-      })
-    ).toBe("77.88.99.11");
-
+      extractClientIp(
+        {
+          headers: { "x-forwarded-for": "192.0.2.1, invalid" },
+          socket: { remoteAddress: "127.0.0.1" },
+        },
+        ""
+      )
+    ).toBe("127.0.0.1");
+    expect(
+      extractClientIp(
+        {
+          headers: { "cf-connecting-ip": "77.88.99.11" },
+          socket: { remoteAddress: "127.0.0.1" },
+        },
+        ""
+      )
+    ).toBe("127.0.0.1");
     expect(cleanIp("::ffff:192.168.1.5")).toBe("192.168.1.5");
     expect(cleanIp("192.168.1.5:8080")).toBe("192.168.1.5");
   });

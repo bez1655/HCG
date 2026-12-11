@@ -17,6 +17,7 @@ interface PlayerCabinetProps {
   prizes: PrizeRecord[];
   onClose: () => void;
   onUpdateSkin?: (chipImage: string, color: string) => void;
+  initialTab?: "prizes" | "badges" | "skins" | "hero";
 }
 
 export default function PlayerCabinet({
@@ -25,8 +26,9 @@ export default function PlayerCabinet({
   prizes,
   onClose,
   onUpdateSkin,
+  initialTab = "prizes",
 }: PlayerCabinetProps) {
-  const [tab, setTab] = useState<"prizes" | "badges" | "skins" | "hero">("prizes");
+  const [tab, setTab] = useState<"prizes" | "badges" | "skins" | "hero">(initialTab);
   if (me) ensurePlayerRpg(me);
   const achievements = me ? getPlayerAchievements(me, gameState) : [];
   const rows = [...prizes].filter((r) => r.name !== "Ключ ядра").reverse();
@@ -47,7 +49,11 @@ export default function PlayerCabinet({
             <span className="text-[#00ffaa] font-black tracking-widest uppercase">Мой кабинет</span>
             <LapMedal laps={getConfirmedLaps(me)} size="sm" />
           </div>
-          <button type="button" onClick={onClose} className="text-white/60 hover:text-white transition-colors">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-white/60 hover:text-white transition-colors"
+          >
             <X size={16} />
           </button>
         </div>
@@ -141,7 +147,8 @@ export default function PlayerCabinet({
                   <div className="text-[11px] text-white/70">{r.extra}</div>
                 ) : null}
                 <div className="text-[10px] text-white/50">
-                  {new Date(r.at).toLocaleString("ru-RU")} · {r.redeemed ? "выдан в магазине" : "ещё не выдан"}
+                  {new Date(r.at).toLocaleString("ru-RU")} ·{" "}
+                  {r.redeemed ? "выдан в магазине" : "ещё не выдан"}
                 </div>
               </div>
             ))}
@@ -167,7 +174,9 @@ export default function PlayerCabinet({
             )}
             {me && <PlayerAchievementBadges player={me} gameState={gameState} />}
             {achievements.length === 0 && (
-              <div className="text-white/40 text-center py-6">Наград пока нет — ходите по доске</div>
+              <div className="text-white/40 text-center py-6">
+                Наград пока нет — ходите по доске
+              </div>
             )}
             <ul className="space-y-2 max-h-[45vh] overflow-y-auto pr-1">
               {achievements.map((a) => (
@@ -223,8 +232,9 @@ export default function PlayerCabinet({
               <div className="text-[10px] text-white/70 uppercase tracking-wider mb-1.5 flex justify-between items-center">
                 <span>Неоновое свечение</span>
                 <span className="font-bold text-[9px]" style={{ color: selectedColor }}>
-                  {CYBER_NEON_COLORS.find((c) => c.hex.toLowerCase() === selectedColor.toLowerCase())?.name ||
-                    selectedColor}
+                  {CYBER_NEON_COLORS.find(
+                    (c) => c.hex.toLowerCase() === selectedColor.toLowerCase()
+                  )?.name || selectedColor}
                 </span>
               </div>
               <div className="flex gap-2 justify-between">
@@ -240,7 +250,9 @@ export default function PlayerCabinet({
                         hapticSelection();
                       }}
                       className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
-                        isCurColor ? "scale-110 ring-2 ring-white shadow-lg" : "hover:scale-105 opacity-80"
+                        isCurColor
+                          ? "scale-110 ring-2 ring-white shadow-lg"
+                          : "hover:scale-105 opacity-80"
                       }`}
                       style={{
                         backgroundColor: col.hex,
@@ -262,7 +274,8 @@ export default function PlayerCabinet({
               </div>
               <div className="grid grid-cols-3 gap-1.5 max-h-[140px] overflow-y-auto pr-1">
                 {CYBER_SKINS.map((skin) => {
-                  const isSelected = selectedChip.split("?")[0].toLowerCase() === skin.src.toLowerCase();
+                  const isSelected =
+                    selectedChip.split("?")[0].toLowerCase() === skin.src.toLowerCase();
                   return (
                     <button
                       key={skin.id}
@@ -323,15 +336,15 @@ export default function PlayerCabinet({
               Класс: <b className="text-[#00ffaa]">{CLASS_LABEL[me.characterClass || "picker"]}</b>
             </div>
             <div>
-              Ранг:{" "}
-              <b className="text-[#f5c542]">{RANK_LABEL[me.loyaltyRank || "intern"]}</b>
+              Ранг: <b className="text-[#f5c542]">{RANK_LABEL[me.loyaltyRank || "intern"]}</b>
               {" · "}
               скидка {getLoyaltyDiscountPercent(me.purchaseCount || 0)}%
             </div>
             <div className="text-white/70">{loyaltyPerkLine(me.purchaseCount || 0)}</div>
             <div className="text-[10px] text-white/40">{DISCOUNT_TABLE_TEXT}</div>
             <div>
-              Уровень {me.characterLevel || 1} · XP {me.characterExp || 0} — качай боями и контрактами
+              Уровень {me.characterLevel || 1} · XP {me.characterExp || 0} — качай боями и
+              контрактами
             </div>
             <div>Репутация сектора: {me.loyaltyCredits || 0}</div>
             <div className="grid grid-cols-3 gap-2 pt-2">
@@ -346,8 +359,8 @@ export default function PlayerCabinet({
               </div>
             </div>
             <p className="text-[10px] text-white/40 pt-1">
-              Покупка открывает ход. Боссы 16 / 32 / 48 / 63 качают героя. Клетка 64 — Ядро и главный
-              приз.
+              Покупка открывает ход. Боссы 16 / 32 / 48 / 63 качают героя. Клетка 64 — Ядро и
+              главный приз.
             </p>
           </div>
         )}

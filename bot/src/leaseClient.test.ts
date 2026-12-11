@@ -177,10 +177,9 @@ describe("порядок запуска бота", () => {
   it("стартовая загрузка аренды не запускает поиск маршрута", () => {
     const fn = source.slice(source.indexOf("function loadLeaseIntoPool"));
     const body = fn.slice(0, fn.indexOf("\n}\n"));
-    expect(
-      body,
-      "loadLeaseIntoPool() должен только заполнять пул: поиск идёт из main"
-    ).not.toMatch(/ensureRoute\(/);
+    expect(body, "loadLeaseIntoPool() должен только заполнять пул: поиск идёт из main").not.toMatch(
+      /ensureRoute\(/
+    );
   });
 
   it("при старте вызывается загрузчик, а не полный reload", () => {

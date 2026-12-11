@@ -11,6 +11,8 @@ services:
       - PORT=3000
       - NODE_ENV=production
       - DATA_DIR=/app/data
+      # Exact reverse-proxy peer IPs, not entire subnets.
+      - HCG_TRUSTED_PROXY_IPS=${HCG_TRUSTED_PROXY_IPS:-}
       # Secrets are supplied via .env — never hardcoded here.
       # Generate the hash with: npm run hash-password -- 'your-password'
       - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH is required}

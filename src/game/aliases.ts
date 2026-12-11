@@ -193,7 +193,6 @@ export const ALIAS_POOL: readonly string[] = [
   "Патрон",
 ];
 
-
 export function pickAlias(taken: Iterable<string>, random: () => number = Math.random): string {
   const used = new Set<string>();
   for (const t of taken) {
@@ -237,7 +236,9 @@ export function isHorrorAlias(alias: string | undefined | null): boolean {
   return Boolean(m && POOL_ROOTS.has(m[1]));
 }
 
-export function takenHorrorNames(players: { alias?: string; pendingHorrorAlias?: string }[]): string[] {
+export function takenHorrorNames(
+  players: { alias?: string; pendingHorrorAlias?: string }[]
+): string[] {
   const out: string[] = [];
   for (const p of players) {
     if (p.pendingHorrorAlias) out.push(p.pendingHorrorAlias);
