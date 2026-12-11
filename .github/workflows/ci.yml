@@ -100,7 +100,19 @@ jobs:
 
       - name: Audit bot dependencies
         working-directory: ./bot
-        run: npm ci && npm audit --audit-level=high
+        run: |
+          npm ci
+          node --input-type=commonjs <<'JS'
+          const { createRequire } = require("node:module");
+          const { join } = require("node:path");
+          const from = createRequire(join(process.cwd(), "node_modules", "engine.io-client", "package.json"));
+          const ws = from("ws/package.json").version;
+          console.log(`bot engine.io-client resolves ws@${ws}`);
+          const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(ws);
+          const [major, minor, patch] = match ? match.slice(1).map(Number) : [];
+          if (major !== 8 || minor < 23 || (minor === 23 && patch < 2)) process.exitCode = 1;
+          JS
+          npm audit --audit-level=high
 
   secrets:
     name: Secret scanning
