@@ -1,3 +1,4 @@
+import { buildPlayerInfo, type InfoMove } from "./src/game/playerInfo";
 import fs from "fs";
 import express from "express";
 import http from "http";
@@ -401,9 +402,14 @@ ${escapeHtml(player.name)}`
 }
 
 
-function pushPrize(player: Player, bonus: NonNullable<Player["activeBonus"]>): void {
+function pushPrize(
+  player: Player,
+  bonus: NonNullable<Player["activeBonus"]>,
+  sourceMoveId?: string
+): void {
   if (!player.prizeLog) player.prizeLog = [];
   player.prizeLog.push({
+    ...(sourceMoveId ? { sourceMoveId, source: "roll" as const } : {}),
     at: bonus.receivedAt,
     name: bonus.name,
     extra: bonus.extra,
@@ -424,7 +430,11 @@ function markPrizeRedeemed(player: Player, label: string): void {
   }
 }
 
-function applyShopPrize(player: Player, incoming: NonNullable<Player["activeBonus"]>) {
+function applyShopPrize(
+  player: Player,
+  incoming: NonNullable<Player["activeBonus"]>,
+  sourceMoveId?: string
+) {
   const previous = player.activeBonus ?? null;
   const { active, replaced } = keepBetterPrize(previous, incoming);
   if (!previous || replaced) {
@@ -433,7 +443,7 @@ function applyShopPrize(player: Player, incoming: NonNullable<Player["activeBonu
       const idx = player.prizeLog.findIndex((r) => !r.redeemed && r.at === previous.receivedAt && r.name === previous.name && r.cellId === previous.cellId);
       if (idx >= 0) player.prizeLog.splice(idx, 1);
     }
-    pushPrize(player, incoming);
+    pushPrize(player, incoming, sourceMoveId);
   }
   player.activeBonus = active;
   return { previous, active, tookIncoming: !previous || replaced };
@@ -864,15 +874,18 @@ function recordPlayerMove(
     toCell: number | null;
     steps: number | null;
     note: string;
+    moveId?: string;
+    at?: number;
+    prize?: InfoMove["prize"];
   }
 ): void {
   const row = {
     playerId: player.id,
     name: player.name,
     alias: player.alias ?? null,
-    at: Date.now(),
-    timeLabel: new Date().toLocaleString("ru-RU"),
     ...move,
+    at: move.at ?? Date.now(),
+    timeLabel: new Date(move.at ?? Date.now()).toLocaleString("ru-RU"),
   };
   fs.appendFile(MOVES_FILE, JSON.stringify(row) + "\n", "utf-8", (err) => {
     if (err) log.error("Could not append player move", errorContext(err));
@@ -898,10 +911,10 @@ function recordPlayerMove(
   void sendGroupMessage(line);
 }
 
-function loadStoredMoves(playerId: string): PlayerMove[] {
+function loadStoredMoves(playerId: string): InfoMove[] {
   if (!fs.existsSync(MOVES_FILE)) return [];
   try {
-    const out: PlayerMove[] = [];
+    const out: InfoMove[] = [];
     for (const line of fs.readFileSync(MOVES_FILE, "utf-8").split("\n")) {
       if (!line.trim()) continue;
       let row: any;
@@ -910,7 +923,7 @@ function loadStoredMoves(playerId: string): PlayerMove[] {
       } catch {
         continue;
       }
-      if (row.playerId !== playerId) continue;
+      if (!row || row.playerId !== playerId) continue;
       out.push({
         at: Number(row.at) || 0,
         timeLabel: String(row.timeLabel || ""),
@@ -919,6 +932,8 @@ function loadStoredMoves(playerId: string): PlayerMove[] {
         toCell: typeof row.toCell === "number" ? row.toCell : null,
         steps: typeof row.steps === "number" ? row.steps : null,
         note: String(row.note || ""),
+        moveId: typeof row.moveId === "string" ? row.moveId : undefined,
+        prize: row.prize && typeof row.prize.name === "string" ? { name: row.prize.name, at: row.prize.at, cellId: row.prize.cellId } : undefined,
       });
     }
     return out;
@@ -3042,6 +3057,18 @@ async function start() {
     });
   });
 
+  app.get("/api/admin/player-info", requireInternalAuth, (req, res) => {
+    const handle = typeof req.query.target === "string" ? req.query.target.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!/^[a-z0-9_]{5,32}$/.test(handle)) return res.status(400).json({ error: "Укажите @username." });
+    const matches = gameState.players.filter((p) => p.role === "player" && (p.telegramUsername || p.name).replace(/^@/, "").toLowerCase() === handle);
+    if (!matches.length) return res.status(404).json({ error: "Игрок не найден." });
+    if (matches.length !== 1) return res.status(409).json({ error: "Найдено несколько игроков с этим именем." });
+    const player = matches[0];
+    return res.json(buildPlayerInfo(handle, player, loadStoredMoves(player.id), [
+      ...loadArchivedLogs(), ...(gameState.logs || []),
+    ], !player.alias || gameState.players.filter((p) => p.alias === player.alias).length === 1));
+  });
+
   function isAdminHttpRequest(req: any, bodyToken?: string): boolean {
     const token =
       (typeof req.headers.authorization === "string"
@@ -3888,10 +3915,15 @@ async function start() {
         }
       }
 
+      const infoMoveId = "roll_" + crypto.randomUUID();
+      const infoAt = Date.now();
+      let infoPrize: InfoMove["prize"];
+
       // Попадание на клетку Кибер-дропа
       if (outcome.isDropBox) {
         const options = generateDropBoxOptions();
         player.pendingDropBox = {
+          sourceMoveId: infoMoveId,
           cellId: isDropBoxCell(outcome.landedCell) ? outcome.landedCell : outcome.finalCell,
           options,
         };
@@ -3925,17 +3957,11 @@ async function start() {
       };
 
       addLog({
-        id: "roll_" + Date.now(),
+        id: infoMoveId,
+        at: infoAt,
         message: `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.${bonusText ? " " + bonusText : ""}`,
         timestamp: new Date().toLocaleTimeString(),
         type: "roll",
-      });
-      recordPlayerMove(player, {
-        kind: "roll",
-        fromCell,
-        toCell: player.cell,
-        steps,
-        note: bonusText || "",
       });
 
       // Trigger milestone toasts
@@ -3963,7 +3989,10 @@ async function start() {
           cellId: 64,
           receivedAt: Date.now(),
         };
-        const applied = applyShopPrize(player, incoming);
+        const applied = applyShopPrize(player, incoming, infoMoveId);
+        if (applied.tookIncoming) {
+          infoPrize = { name: incoming.name, at: incoming.receivedAt, cellId: incoming.cellId };
+        }
         const hadOldBonus = !!applied.previous;
 
         report.finished = true;
@@ -4042,7 +4071,10 @@ async function start() {
         if (cell.type === CellType.FLASK || cell.type === CellType.BITCOIN) {
           const incoming = outcome.awardedBonus!;
           const bonusName = incoming.extra || incoming.name;
-          const applied = applyShopPrize(player, incoming);
+          const applied = applyShopPrize(player, incoming, infoMoveId);
+          if (applied.tookIncoming) {
+            infoPrize = { name: incoming.name, at: incoming.receivedAt, cellId: incoming.cellId };
+          }
           const hadOldBonus = !!applied.previous;
 
           report.awardedBonus = player.activeBonus;
@@ -4168,6 +4200,16 @@ async function start() {
        * Записывается после того, как посчитан остаток пачки: flush решает по
        * нему, отправлять сводку сейчас или ждать следующего броска.
        */
+      recordPlayerMove(player, {
+        kind: "roll",
+        fromCell,
+        toCell: player.cell,
+        steps,
+        note: bonusText || "",
+        moveId: infoMoveId,
+        at: infoAt,
+        ...(infoPrize ? { prize: infoPrize } : {}),
+      });
       recordRoll(player.id, report);
       flushRollReport(player);
 
@@ -4197,9 +4239,10 @@ async function start() {
         ? player.pendingDropBox.options : generateDropBoxOptions();
       const chosen = issueDropCoupon(options[boxIndex]);
       const dropCell = player.pendingDropBox.cellId;
+      const sourceMoveId = player.pendingDropBox.sourceMoveId;
       player.pendingDropBox = null;
       player.prizeLog = player.prizeLog || [];
-      player.prizeLog.push({ at: Date.now(), name: chosen.title, extra: chosen.promoCode, cellId: dropCell, redeemed: false });
+      player.prizeLog.push({ at: Date.now(), name: chosen.title, extra: chosen.promoCode, cellId: dropCell, redeemed: false, ...(sourceMoveId ? { sourceMoveId, source: "drop" as const } : {}) });
       const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title} (${chosen.promoCode})!`;
       void sendTelegramMessageToAdmin(`🎟️ Купон из кейса: ${escapeHtml(player.name)} · ${escapeHtml(chosen.title)} · ${escapeHtml(chosen.promoCode || "")}`);
 

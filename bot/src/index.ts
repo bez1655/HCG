@@ -1,3 +1,4 @@
+import { registerInfoHandler } from "./playerInfo.js";
 import { Telegraf, Markup, type Context } from "telegraf";
 import fs from "fs";
 import path from "path";
@@ -522,6 +523,7 @@ const ADMIN_HELP_TEXT =
   "/proxies — рабочие прокси с парсера\n" +
   "/prizes &lt;кого&gt; — кабинет призов игрока\n" +
   "/redeem &lt;кого&gt; [промокод] — погасить бонус или скидочный купон игрока\n" +
+  "/info @username — полная хронология ходов и призов, только в личке\n" +
   "/report — отчёт за день\n\n" +
   "<b>Контроль мультиаккаунтов и безопасность</b>\n" +
   "/multis — поиск мультиаккаунтов и совпадений по IP\n" +
@@ -1300,6 +1302,10 @@ bot.command("redeem", adminManager.middleware(), async (ctx) => {
     return ctx.reply(`⚠️ ${e.message}`);
   }
 });
+
+bot.command("info", adminManager.middleware(), registerInfoHandler({
+  fetch: internalFetch, targetId: config.infoReportChatId,
+}));
 
 bot.command("report", adminManager.middleware(), async (ctx) => {
   try {
