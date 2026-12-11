@@ -179,6 +179,8 @@ export const app = {
 export const telegram = {
   botToken: secrets.telegramBotToken,
   groupChatId: optional("TELEGRAM_GROUP_CHAT_ID"),
+  infoReportChatId: optional("TELEGRAM_INFO_REPORT_CHAT_ID"),
+  infoReportCouponAdminIds: optional("TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS"),
   /**
    * Administrator handle. No default: hardcoding a personal username meant
    * every fork notified a stranger and leaked that identity in the source.
@@ -291,6 +293,8 @@ export function describeConfig(): Record<string, string> {
     SESSION_SECRET: fingerprint(secrets.sessionSecret),
     INTERNAL_API_SECRET: fingerprint(secrets.internalApiSecret),
     TELEGRAM_BOT_TOKEN: secrets.telegramBotToken ? "set" : "not set",
+    TELEGRAM_INFO_REPORT_CHAT_ID: telegram.infoReportChatId ? "set" : "not set",
+    TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS: telegram.infoReportCouponAdminIds ? "set" : "not set",
     TELEGRAM_ADMIN_USERNAME: telegram.adminUsername ?? "not set",
     TELEGRAM_PROXY: telegram.proxyUrl ? "set" : "not set (direct)",
     FIREBASE: firebase.serviceAccountJson

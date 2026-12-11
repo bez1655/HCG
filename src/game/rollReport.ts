@@ -49,6 +49,27 @@ export interface RollRecord {
   isDropBox?: boolean;
 }
 
+export interface IssuedCouponReport {
+  playerName: string;
+  cellId: number;
+  at: number;
+  code: string;
+  discountPercent?: number;
+}
+
+export function formatIssuedCouponReport(report: IssuedCouponReport, revealCode: boolean): string {
+  const when = new Date(report.at).toISOString().replace("T", " ").slice(0, 19);
+  const discount = report.discountPercent == null ? "не указана" : `${report.discountPercent}%`;
+  return [
+    `🎟️ <b>КУПОН ИЗ КЕЙСА: ${escape(report.playerName)}</b>`,
+    `${when} UTC · клетка ${report.cellId}`,
+    `Скидка: <b>${discount}</b>`,
+    revealCode
+      ? `Код: <code>${escape(report.code)}</code>`
+      : "Код доступен администратору в личном чате.",
+  ].join("\n");
+}
+
 export interface RollReportInput {
   playerName: string;
   /** Броски в порядке совершения. */
@@ -59,6 +80,8 @@ export interface RollReportInput {
   turnsApproved?: number;
   /** Игрок находится в процессе выбора кейса */
   hasPendingDropBox?: boolean;
+  /** Group reports show the prize name but never coupon codes or free-form extras. */
+  hidePrizeDetails?: boolean;
 }
 
 /** Значок клетки: тип видно с одного взгляда, без чтения текста. */
@@ -96,6 +119,11 @@ export function prizeLabel(bonus: ActiveBonus): string {
   return extra || name || "БЕЗ НАЗВАНИЯ";
 }
 
+/** Reward name only; unlike extras, the name does not carry the generated coupon. */
+function groupPrizeLabel(bonus: ActiveBonus): string {
+  return (bonus.name || "").replace(/\bHAP-[a-z0-9-]+\b/gi, "[код скрыт]").trim() || "ПРИЗ";
+}
+
 /**
  * Что случилось на клетке, одной строкой.
  *
@@ -112,7 +140,12 @@ function movementNote(r: RollRecord): string {
 }
 
 /** Одна строка отчёта про один бросок. */
-function rollLine(r: RollRecord, index: number, total: number): string {
+function rollLine(
+  r: RollRecord,
+  index: number,
+  total: number,
+  label: (bonus: ActiveBonus) => string
+): string {
   const number = total > 1 ? `<b>${index + 1}.</b> ` : "";
   const cellName = r.cell?.name ? ` — ${escape(r.cell.name)}` : "";
 
@@ -123,10 +156,10 @@ function rollLine(r: RollRecord, index: number, total: number): string {
   const parts = [head + escape(movementNote(r))];
 
   if (r.awardedBonus) {
-    parts.push(`   🎁 <b>ПРИЗ: ${escape(prizeLabel(r.awardedBonus))}</b>`);
+    parts.push(`   🎁 <b>ПРИЗ: ${escape(label(r.awardedBonus))}</b>`);
     if (r.replacedBonus) {
       parts.push(
-        `   ⚠️ заменил неиспользованный «${escape(prizeLabel(r.replacedBonus))}» ` +
+        `   ⚠️ заменил неиспользованный «${escape(label(r.replacedBonus))}» ` +
           `— призы не суммируются`
       );
     }
@@ -168,9 +201,10 @@ function escape(text: string): string {
  * Возвращает готовый HTML для Telegram. Пустой список бросков даёт пустую
  * строку — вызывающему коду нечего отправлять.
  */
-export function formatRollReport(input: RollReportInput): string {
+function rollReportLines(input: RollReportInput): string[] {
   const { playerName, rolls, turnsRemaining } = input;
-  if (rolls.length === 0) return "";
+  if (rolls.length === 0) return [];
+  const label = input.hidePrizeDetails ? groupPrizeLabel : prizeLabel;
 
   const many = rolls.length > 1;
   const startCell = rolls[0].fromCell;
@@ -187,7 +221,7 @@ export function formatRollReport(input: RollReportInput): string {
     lines.push(`Бросков: <b>${rolls.length}</b> · путь: ${startCell} ➔ <b>${endCell}</b>`, "");
   }
 
-  lines.push(...rolls.map((r, i) => rollLine(r, i, rolls.length)));
+  lines.push(...rolls.map((r, i) => rollLine(r, i, rolls.length, label)));
   lines.push("");
 
   /*
@@ -204,7 +238,7 @@ export function formatRollReport(input: RollReportInput): string {
       lines.push("✅ <b>Призов нет</b> — выдавать нечего.");
     }
   } else if (prizes.length === 1) {
-    lines.push(`🎁 <b>К ВЫДАЧЕ: ${escape(prizeLabel(prizes[0]))}</b>`);
+    lines.push(`🎁 <b>К ВЫДАЧЕ: ${escape(label(prizes[0]))}</b>`);
   } else {
     /*
      * Несколько призов за пачку — не значит «выдать все».
@@ -214,7 +248,7 @@ export function formatRollReport(input: RollReportInput): string {
      * и то, что выпадало, и то, что реально причитается.
      */
     const held = prizes[prizes.length - 1];
-    lines.push(`🎁 <b>К ВЫДАЧЕ: ${escape(prizeLabel(held))}</b>`);
+    lines.push(`🎁 <b>К ВЫДАЧЕ: ${escape(label(held))}</b>`);
     lines.push(
       `   <i>за серию выпало ${prizes.length}, но призы не суммируются — ` +
         `остаётся последний</i>`
@@ -227,5 +261,48 @@ export function formatRollReport(input: RollReportInput): string {
       : "🔒 Ходы закончились — нужно новое одобрение."
   );
 
-  return lines.join("\n");
+  return lines;
+}
+
+/** Full legacy layout for the administrator DM. */
+export function formatRollReport(input: RollReportInput): string {
+  return rollReportLines(input).join("\n");
+}
+
+/** Split only on line boundaries; each generated HTML line has balanced tags. */
+export function formatGroupRollReport(input: RollReportInput): string[] {
+  const parts: string[] = [];
+  let lines: string[] = [];
+  let len = 0;
+  const safeLabel = (label: string) => label.replace(/[\r\n]/g, " ").slice(0, 340);
+  const rolls = input.rolls.map((roll) => ({
+    ...roll,
+    cell: roll.cell ? { ...roll.cell, name: safeLabel(roll.cell.name) } : undefined,
+    destinationCell: roll.destinationCell
+      ? { ...roll.destinationCell, name: safeLabel(roll.destinationCell.name) }
+      : undefined,
+    awardedBonus: roll.awardedBonus
+      ? { ...roll.awardedBonus, name: safeLabel(roll.awardedBonus.name) }
+      : undefined,
+    replacedBonus: roll.replacedBonus
+      ? { ...roll.replacedBonus, name: safeLabel(roll.replacedBonus.name) }
+      : undefined,
+  }));
+  const report = rollReportLines({
+    ...input,
+    rolls,
+    playerName: safeLabel(input.playerName),
+    hidePrizeDetails: true,
+  });
+  for (const line of report.flatMap((part) => part.split("\n"))) {
+    if (len + line.length + 1 > 3900 && len) {
+      parts.push(lines.join("\n").trim());
+      lines = [];
+      len = 0;
+    }
+    lines.push(line);
+    len += line.length + 1;
+  }
+  if (len > 1) parts.push(lines.join("\n").trim());
+  return parts;
 }

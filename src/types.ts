@@ -25,6 +25,7 @@ export interface PrizeRecord {
   at: number;
   name: string;
   extra?: string;
+  coupon?: { code: string; discountPercent?: number };
   cellId?: number;
   redeemed: boolean;
   redeemedAt?: number;
@@ -202,6 +203,7 @@ export interface DropBoxOption {
   type: "jump" | "promo" | "item" | "penalty";
   value?: number;
   promoCode?: string;
+  discountPercent?: number;
   item?: CyberItem;
 }
 
