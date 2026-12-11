@@ -79,6 +79,22 @@ jobs:
 
       - run: npm ci
 
+      - name: Verify the installed WebSocket dependencies
+        run: |
+          node --input-type=commonjs <<'JS'
+          const { createRequire } = require("node:module");
+          const { join } = require("node:path");
+          const consumers = ["engine.io", "engine.io-client", "socket.io-adapter"];
+          for (const consumer of consumers) {
+            const from = createRequire(join(process.cwd(), "node_modules", consumer, "package.json"));
+            const ws = from("ws/package.json").version;
+            console.log(`${consumer} resolves ws@${ws}`);
+            const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(ws);
+            const [major, minor, patch] = match ? match.slice(1).map(Number) : [];
+            if (major !== 8 || minor < 23 || (minor === 23 && patch < 2)) process.exitCode = 1;
+          }
+          JS
+
       - name: Fail on high/critical advisories
         run: npm audit --audit-level=high
 
