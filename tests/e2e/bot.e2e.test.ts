@@ -41,6 +41,8 @@ const ADMIN_PASSWORD = "E2eAdminPassword2026";
 const ADMIN_HANDLE = "e2e_boss";
 const ADMIN_CHAT = 111;
 const INFO_REPORT_CHAT = -1001234567890;
+const INFO_HANDLE = "e2e_info_rookie";
+const INFO_COUPON = "HAP-" + "A".repeat(32);
 let infoReportVisible = false;
 const PLAYER_HANDLE = "e2e_rookie";
 const PLAYER_CHAT = 222;
@@ -223,6 +225,16 @@ function messagesTo(chatId: number, since = 0): SentMessage[] {
 
 beforeAll(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hcg-bot-e2e-"));
+
+  fs.writeFileSync(path.join(dataDir, "game-state-persistent.json"), JSON.stringify({
+    players: [{
+      id: "p_info_fixture", name: `@${INFO_HANDLE}`, role: "player", cell: 0, color: "#00ffaa",
+      isOnline: false, lastRoll: null, skipNextTurn: false,
+      prizeLog: [{ at: Date.UTC(2026, 11, 11, 12, 0, 5), name: "Скидка 15% в Hapstore", extra: INFO_COUPON, redeemed: false }],
+    }],
+    cells: [], currentPlayerId: null, turnRequestUserId: null, turnStatus: "idle",
+    chatMessages: [], logs: [], boardImage: null, calibrationMode: false, selectedCalibrationCellId: null,
+  }));
 
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.pbkdf2Sync(ADMIN_PASSWORD, salt, 100000, 32, "sha256").toString("hex");
@@ -676,14 +688,8 @@ describe("bot: help depends on who is asking", () => {
 });
 
 describe("bot: /info player history", () => {
-  const infoHandle = "e2e_info_rookie";
+  const infoHandle = INFO_HANDLE;
   beforeAll(async () => {
-    const created = await fetch(`${GAME_URL}/api/admin/bot-approve-registration`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Internal-Token": INTERNAL_SECRET },
-      body: JSON.stringify({ username: `@${infoHandle}`, admin: `@${ADMIN_HANDLE}`, deliverBy: "bot" }),
-    });
-    expect(created.ok).toBe(true);
     const res = await fetch(`${GAME_URL}/api/admin/state`, { headers: { "X-Internal-Token": INTERNAL_SECRET } });
     const data = await res.json();
     const p = data.players.find((p: any) => p.name === `@${infoHandle}`);
@@ -702,17 +708,31 @@ describe("bot: /info player history", () => {
     expect(res.status).toBe(403);
   });
 
+  it("marks the private report as non-cacheable", async () => {
+    const res = await fetch(`${GAME_URL}/api/admin/player-info?target=${infoHandle}`, {
+      headers: { "X-Internal-Token": INTERNAL_SECRET },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
   it("delivers all pages to the private bot conversation and configured private report chat", async () => {
     const start = sent.length;
     await deliver(textUpdate(`/info @${infoHandle}`, ADMIN), 1600);
     const local = messagesTo(ADMIN_CHAT, start).filter((m) => m.text.startsWith("📜"));
     const copies = messagesTo(INFO_REPORT_CHAT, start);
     expect(local.length).toBeGreaterThan(1);
-    expect(copies.map((m) => m.text)).toEqual(local.map((m) => m.text));
+    expect(copies.length).toBeGreaterThan(1);
+    const groupText = copies.map((m) => m.text).join("\n");
+    expect(groupText).toContain("Ход №95");
+    expect(groupText).toContain("скидка 15%");
+    expect(groupText).not.toContain(INFO_COUPON);
     expect([...local, ...copies].every((m) => m.protect_content === true)).toBe(true);
     const text = local.map((m) => m.text).join("\n");
     expect(text).toContain("Ход №95");
     expect(text).toContain("ПОЛОВИНА КРИСТАЛЛА");
+    expect(text).toContain("скидка 15%");
+    expect(text).toContain(INFO_COUPON);
     expect(text).not.toContain("HAP-SECRET");
     expect(local.every((m) => m.text.length <= 3500)).toBe(true);
   });

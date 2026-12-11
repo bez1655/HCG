@@ -3058,6 +3058,7 @@ async function start() {
   });
 
   app.get("/api/admin/player-info", requireInternalAuth, (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
     const handle = typeof req.query.target === "string" ? req.query.target.trim().replace(/^@/, "").toLowerCase() : "";
     if (!/^[a-z0-9_]{5,32}$/.test(handle)) return res.status(400).json({ error: "Укажите @username." });
     const matches = gameState.players.filter((p) => p.role === "player" && (p.telegramUsername || p.name).replace(/^@/, "").toLowerCase() === handle);
@@ -3957,7 +3958,8 @@ async function start() {
       };
 
       addLog({
-        id: infoMoveId,
+        id: "roll_" + infoAt,
+        moveId: infoMoveId,
         at: infoAt,
         message: `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.${bonusText ? " " + bonusText : ""}`,
         timestamp: new Date().toLocaleTimeString(),
@@ -4242,8 +4244,8 @@ async function start() {
       const sourceMoveId = player.pendingDropBox.sourceMoveId;
       player.pendingDropBox = null;
       player.prizeLog = player.prizeLog || [];
-      player.prizeLog.push({ at: Date.now(), name: chosen.title, extra: chosen.promoCode, cellId: dropCell, redeemed: false, ...(sourceMoveId ? { sourceMoveId, source: "drop" as const } : {}) });
-      const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title} (${chosen.promoCode})!`;
+      player.prizeLog.push({ at: Date.now(), name: chosen.title, extra: chosen.promoCode, cellId: dropCell, redeemed: false, source: "drop", ...(sourceMoveId ? { sourceMoveId } : {}), ...(chosen.promoCode ? { coupon: { code: chosen.promoCode, ...(chosen.discountPercent !== undefined ? { discountPercent: chosen.discountPercent } : {}) } } : {}) });
+      const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title}!`;
       void sendTelegramMessageToAdmin(`🎟️ Купон из кейса: ${escapeHtml(player.name)} · ${escapeHtml(chosen.title)} · ${escapeHtml(chosen.promoCode || "")}`);
 
       addLog({

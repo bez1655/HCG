@@ -28,6 +28,31 @@ function prizeLabel(name: unknown): string {
   const discount = name.trim().match(/^Скидка (\d{1,2})% в Hapstore$/i);
   return discount ? `Скидка ${Number(discount[1])}% в Hapstore` : "Название приза не подтверждено";
 }
+const ISSUED_COUPON = /^HAP-[0-9A-F]{32}$/;
+function safePercent(n: unknown): number | undefined {
+  return typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 100 ? n : undefined;
+}
+function couponInfo(prize: PrizeRecord): { code: string; discountPercent?: number } | null {
+  const title =
+    typeof prize.name === "string" ? prize.name.match(/^Скидка (\d{1,3})% в Hapstore$/) : null;
+  const legacyPercent = title ? safePercent(Number(title[1])) : undefined;
+  if (typeof prize.coupon?.code === "string" && ISSUED_COUPON.test(prize.coupon.code)) {
+    return {
+      code: prize.coupon.code,
+      discountPercent: safePercent(prize.coupon.discountPercent) ?? legacyPercent,
+    };
+  }
+  // Old drops stored the issued token in extra. Other prize extras, notes, or
+  // raw game-log strings never qualify as a coupon.
+  if (
+    typeof prize.extra === "string" &&
+    ISSUED_COUPON.test(prize.extra) &&
+    (prize.source === "drop" || legacyPercent !== undefined)
+  ) {
+    return { code: prize.extra, discountPercent: legacyPercent };
+  }
+  return null;
+}
 function time(at: unknown) {
   return typeof at === "number" && Number.isFinite(at) && at >= 1e11 && at <= 1e14 ? at : 0;
 }
@@ -52,7 +77,10 @@ function legacyMoves(logs: GameLog[], player: Player): InfoMove[] {
     const move = classifyLogMessage(log.message);
     if (!move || move.kind !== "roll") return [];
     const id = typeof log.id === "string" ? log.id : "";
-    const identity = /^roll_[\da-f-]{36}$/i.test(id) ? id : "";
+    const moveId = [log.moveId, id].find(
+      (value) => typeof value === "string" && /^roll_[\da-f-]{36}$/i.test(value)
+    );
+    const identity = moveId || "";
     if (identity && seen.has(identity)) return [];
     if (identity) seen.add(identity);
     const at =
@@ -67,7 +95,7 @@ function legacyMoves(logs: GameLog[], player: Player): InfoMove[] {
         at,
         timeLabel: "",
         fromCell: null,
-        moveId: /^roll_[\da-f-]{36}$/i.test(id) ? id : undefined,
+        moveId,
       },
     ];
   });
@@ -99,7 +127,7 @@ export function buildPlayerInfo(
         !(m.at && nCanonical.get(key(m)) === 1 && nArchive.get(key(m)) === 1)
     ),
   ].sort((a, b) => (time(a.at) || Infinity) - (time(b.at) || Infinity));
-  const rows: { at: number; line: string }[] = [];
+  const rows: { at: number; line: string; couponCode?: string }[] = [];
   const moveNumbers = new Map<string, number>();
   let rollNumber = 0;
   moves.forEach((move) => {
@@ -130,15 +158,23 @@ export function buildPlayerInfo(
       continue;
     const at = time(prize.at);
     const num = prize.sourceMoveId ? moveNumbers.get(prize.sourceMoveId) : undefined;
+    const coupon = couponInfo(prize);
+    const label = coupon
+      ? `Купон · ${coupon.discountPercent === undefined ? "размер скидки не сохранился" : `скидка ${coupon.discountPercent}%`}`
+      : prizeLabel(prize.name);
     rows.push({
       at,
-      line: `[${iso(at)}] 🎁 ${prizeLabel(prize.name)}${cell(prize.cellId) !== null ? ` · клетка ${cell(prize.cellId)}` : ""} · ${num ? `после хода №${num}` : "связь с ходом не подтверждена"}`,
+      ...(coupon ? { couponCode: coupon.code } : {}),
+      line: `[${iso(at)}] 🎁 ${label}${cell(prize.cellId) !== null ? ` · клетка ${cell(prize.cellId)}` : ""} · ${num ? `после хода №${num}` : "связь с ходом не подтверждена"}`,
     });
   }
   rows.sort((a, b) => (a.at || Infinity) - (b.at || Infinity));
   return {
     title: `📜 История @${handle} · ходов в записи: ${rollNumber}`,
     lines: rows.map((row) => row.line),
+    couponCodes: rows.flatMap((row, index) =>
+      row.couponCode ? [{ index, code: row.couponCode }] : []
+    ),
     notice:
       "Записи без точной даты идут в конце. Старые журналы могут быть неполными; неподтверждённые призы не привязаны к ходу.",
   };

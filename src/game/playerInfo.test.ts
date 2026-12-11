@@ -41,7 +41,7 @@ describe("player info DTO", () => {
       "tester",
       player,
       [roll(base), roll(base + 10, id)],
-      [old(`roll_${base}`), old(id)]
+      [old(`roll_${base}`), { ...old(`roll_${base + 10}`), moveId: id }]
     );
     expect(report.lines).toHaveLength(2);
   });
@@ -82,4 +82,39 @@ describe("player info DTO", () => {
     expect(report.lines[2]).toContain("после хода №1");
     expect(JSON.stringify(report)).not.toContain("SECRET");
   });
+});
+
+it("takes only issued coupon fields and preserves known or unknown discount without guessing", () => {
+  const a = "HAP-" + "A".repeat(32);
+  const b = "HAP-" + "B".repeat(32);
+  const c = "HAP-" + "C".repeat(32);
+  const d = "HAP-" + "D".repeat(32);
+  const report = buildPlayerInfo(
+    "tester",
+    {
+      ...player,
+      prizeLog: [
+        { at: base, name: "Скидка 10% в Hapstore", extra: a, redeemed: false },
+        {
+          at: base + 1,
+          name: "Скидка 10% в Hapstore",
+          coupon: { code: b, discountPercent: 15 },
+          redeemed: false,
+        },
+        { at: base + 2, name: "Купон", source: "drop", extra: c, redeemed: false },
+        { at: base + 3, name: "КРИСТАЛЛ", extra: d, redeemed: false },
+      ],
+    },
+    [],
+    []
+  );
+  expect(report.lines[0]).toContain("скидка 10%");
+  expect(report.lines[1]).toContain("скидка 15%");
+  expect(report.lines[2]).toContain("размер скидки не сохранился");
+  expect(report.lines.join(" ")).not.toContain("HAP-");
+  expect(report.couponCodes).toEqual([
+    { index: 0, code: a },
+    { index: 1, code: b },
+    { index: 2, code: c },
+  ]);
 });

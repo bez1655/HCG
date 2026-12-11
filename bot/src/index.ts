@@ -1304,7 +1304,8 @@ bot.command("redeem", adminManager.middleware(), async (ctx) => {
 });
 
 bot.command("info", adminManager.middleware(), registerInfoHandler({
-  fetch: internalFetch, targetId: config.infoReportChatId,
+  fetch: internalFetch, targetId: config.infoReportChatId, couponAdminIds: config.infoReportCouponAdminIds,
+  isAdmin: (username) => adminManager.isAdmin(username),
 }));
 
 bot.command("report", adminManager.middleware(), async (ctx) => {

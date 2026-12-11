@@ -69,6 +69,7 @@ export const config = {
   /** Group chat that receives public game announcements. */
   groupChatId: optional("TELEGRAM_GROUP_CHAT_ID"),
   infoReportChatId: optional("TELEGRAM_INFO_REPORT_CHAT_ID"),
+  infoReportCouponAdminIds: optional("TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS"),
 
   /** Writable directory for the admin list and username cache. */
   dataDir: withDefault("DATA_DIR", "."),

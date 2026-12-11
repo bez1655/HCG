@@ -24,6 +24,7 @@ export interface ActiveBonus {
 export interface PrizeRecord {
   sourceMoveId?: string;
   source?: "roll" | "drop";
+  coupon?: { code: string; discountPercent?: number };
   at: number;
   name: string;
   extra?: string;
@@ -200,6 +201,7 @@ export interface DropBoxOption {
   type: "jump" | "promo" | "item" | "penalty";
   value?: number;
   promoCode?: string;
+  discountPercent?: number;
   item?: CyberItem;
 }
 
@@ -238,6 +240,7 @@ export interface ChatMessage {
 
 export interface GameLog {
   at?: number;
+  moveId?: string;
   id: string;
   message: string;
   timestamp: string;
