@@ -89,6 +89,7 @@ it("takes only issued coupon fields and preserves known or unknown discount with
   const b = "HAP-" + "B".repeat(32);
   const c = "HAP-" + "C".repeat(32);
   const d = "HAP-" + "D".repeat(32);
+  const e = "HAP-" + "E".repeat(32);
   const report = buildPlayerInfo(
     "tester",
     {
@@ -103,6 +104,7 @@ it("takes only issued coupon fields and preserves known or unknown discount with
         },
         { at: base + 2, name: "Купон", source: "drop", extra: c, redeemed: false },
         { at: base + 3, name: "КРИСТАЛЛ", extra: d, redeemed: false },
+        { at: base + 4, name: "Скидка 80% в Hapstore", extra: e, redeemed: false },
       ],
     },
     [],
@@ -111,6 +113,7 @@ it("takes only issued coupon fields and preserves known or unknown discount with
   expect(report.lines[0]).toContain("скидка 10%");
   expect(report.lines[1]).toContain("скидка 15%");
   expect(report.lines[2]).toContain("размер скидки не сохранился");
+  expect(report.lines[4]).toContain("Название приза не подтверждено");
   expect(report.lines.join(" ")).not.toContain("HAP-");
   expect(report.couponCodes).toEqual([
     { index: 0, code: a },

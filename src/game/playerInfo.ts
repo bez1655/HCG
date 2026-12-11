@@ -25,7 +25,7 @@ function prizeLabel(name: unknown): string {
   if (typeof name !== "string") return "Название приза не подтверждено";
   const key = name.trim().toUpperCase();
   if (Object.hasOwn(prizeLabels, key)) return prizeLabels[key];
-  const discount = name.trim().match(/^Скидка (\d{1,2})% в Hapstore$/i);
+  const discount = name.trim().match(/^Скидка (10|15)% в Hapstore$/i);
   return discount ? `Скидка ${Number(discount[1])}% в Hapstore` : "Название приза не подтверждено";
 }
 const ISSUED_COUPON = /^HAP-[0-9A-F]{32}$/;
@@ -34,7 +34,7 @@ function safePercent(n: unknown): number | undefined {
 }
 function couponInfo(prize: PrizeRecord): { code: string; discountPercent?: number } | null {
   const title =
-    typeof prize.name === "string" ? prize.name.match(/^Скидка (\d{1,3})% в Hapstore$/) : null;
+    typeof prize.name === "string" ? prize.name.match(/^Скидка (10|15)% в Hapstore$/) : null;
   const legacyPercent = title ? safePercent(Number(title[1])) : undefined;
   if (typeof prize.coupon?.code === "string" && ISSUED_COUPON.test(prize.coupon.code)) {
     return {
