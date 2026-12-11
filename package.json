@@ -42,7 +42,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "socket.io": "^4.8.3",
-    "socket.io-client": "^4.8.3",
+    "socket.io-client": "^4.8.4",
     "socks-proxy-agent": "^10.1.0",
     "zod": "^4.6.7"
   },
@@ -77,8 +77,10 @@
     "postcss": "^8.5.24",
     "nanoid": "^3.3.18",
     "cross-spawn": "7.1.2",
-    "ws": "8.23.0",
+    "ws": "8.23.2",
     "engine.io": "6.6.13",
-    "websocket-driver": "0.8.3"
+    "websocket-driver": "0.8.3",
+    "engine.io-client": "6.6.8",
+    "socket.io-adapter": "2.5.9"
   }
 }
