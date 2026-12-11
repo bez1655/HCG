@@ -49,7 +49,13 @@ import {
   DEFAULT_QUIET_END,
   DEFAULT_REPORT_HOUR,
 } from "./src/game/schedule";
-import { formatRollReport, RollRecord } from "./src/game/rollReport";
+import {
+  formatGroupRollReport,
+  formatIssuedCouponReport,
+  formatRollReport,
+  RollRecord,
+} from "./src/game/rollReport";
+import { deliverRollBatch } from "./src/telegram/reportChat";
 import { buildTurnOutcome, formatTurnOutcomeForTelegram } from "./src/game/turnOutcome";
 import {
   findPlayerByTarget,
@@ -83,6 +89,8 @@ import {
   rememberUser as rememberTelegramUser,
   persist as saveTelegramUsers,
   sendGroupMessage,
+  sendPrivateTurnReport,
+  turnReportReplacesGroupRoll,
   type SentMessage,
 } from "./src/telegram/notifier";
 import { verifyInitData, normaliseHandle } from "./src/telegram/initData";
@@ -873,6 +881,16 @@ function addLog(entry: GameLog) {
   trimLogs();
 }
 
+function publicRollMessage(
+  alias: string | undefined | null,
+  fromCell: number | null,
+  toCell: number | null,
+  steps: number | null
+): string {
+  const from = fromCell != null ? `${fromCell} ➔ ` : "";
+  return `📜 <b>${escapeHtml(alias || "Игрок")}</b>\n🎲 ${from}<b>${toCell ?? "?"}</b> · кубик ${steps ?? "?"}`;
+}
+
 function recordPlayerMove(
   player: Player,
   move: {
@@ -899,8 +917,12 @@ function recordPlayerMove(
   const who = `<b>${escapeHtml(player.alias || "Игрок")}</b>`;
   let line = `📜 ${who}`;
   if (move.kind === "roll") {
-    const from = move.fromCell != null ? `${move.fromCell} ➔ ` : "";
-    line += `\n🎲 ${from}<b>${move.toCell ?? "?"}</b> · кубик ${move.steps ?? "?"}`;
+    if (!turnReportReplacesGroupRoll()) {
+      void sendGroupMessage(
+        publicRollMessage(player.alias, move.fromCell, move.toCell, move.steps)
+      );
+    }
+    return;
   } else if (move.kind === "admin") {
     line += `\n🛠️ админ: ${move.fromCell} ➔ <b>${move.toCell}</b>`;
   } else if (move.kind === "restart") {
@@ -1091,6 +1113,18 @@ function closeApproval(playerId: string, outcome?: string): void {
 const pendingRollReports = new Map<string, RollRecord[]>();
 const rollReportDebounceTimers = new Map<string, NodeJS.Timeout>();
 
+const rollDeliveryQueues = new Map<string, Promise<void>>();
+
+function queueRollDelivery(playerId: string, send: () => Promise<void>): void {
+  const queued = (rollDeliveryQueues.get(playerId) ?? Promise.resolve())
+    .then(send)
+    .catch(() => log.warn("Failed to deliver a turn report"));
+  rollDeliveryQueues.set(playerId, queued);
+  void queued.then(() => {
+    if (rollDeliveryQueues.get(playerId) === queued) rollDeliveryQueues.delete(playerId);
+  });
+}
+
 /** Запомнить бросок до конца пачки. */
 function recordRoll(playerId: string, record: RollRecord): void {
   const list = pendingRollReports.get(playerId);
@@ -1138,16 +1172,24 @@ function flushRollReport(player: Player, force = false): void {
    * узнаёт игрока на доске, по хендлу — пишет ему в Telegram.
    */
   const alias = shownName(player);
-  const text = formatRollReport({
+  const input = {
     playerName: player.name && player.name !== alias ? `${alias} (${player.name})` : alias,
     rolls,
     turnsRemaining: remaining,
     hasPendingDropBox: !!player.pendingDropBox,
-  });
-  if (text) {
-    void sendTelegramMessageToAdmin(text);
-    // Full prize summary is private; the group receives only sanitized movement history.
-  }
+  };
+  const delivery = {
+    administratorReport: formatRollReport(input),
+    // Keep the legacy report layout, but not the player's Telegram handle or raw prize extras.
+    closedChatReport: formatGroupRollReport({ ...input, playerName: player.alias || "Игрок" }),
+    publicFallback: turnReportReplacesGroupRoll()
+      ? rolls.map((r) => publicRollMessage(player.alias, r.fromCell, r.finalCell, r.steps))
+      : [],
+    sendAdmin: sendTelegramMessageToAdmin,
+    sendPrivate: sendPrivateTurnReport,
+    sendPublic: sendGroupMessage,
+  };
+  queueRollDelivery(player.id, () => deliverRollBatch(delivery));
 }
 
 /** Broadcast the current state to every connected client.
@@ -4216,19 +4258,41 @@ async function start() {
             : generateDropBoxOptions();
         const chosen = issueDropCoupon(options[boxIndex]);
         const dropCell = player.pendingDropBox.cellId;
+        const issuedAt = Date.now();
+        // Queue the move first if it was still in the debounce window.
+        flushRollReport(player, true);
         player.pendingDropBox = null;
         player.prizeLog = player.prizeLog || [];
         player.prizeLog.push({
-          at: Date.now(),
+          at: issuedAt,
           name: chosen.title,
           extra: chosen.promoCode,
+          coupon: { code: chosen.promoCode, discountPercent: chosen.discountPercent },
           cellId: dropCell,
           redeemed: false,
         });
-        const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title} (${chosen.promoCode})!`;
-        void sendTelegramMessageToAdmin(
-          `🎟️ Купон из кейса: ${escapeHtml(player.name)} · ${escapeHtml(chosen.title)} · ${escapeHtml(chosen.promoCode || "")}`
-        );
+        const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title}!`;
+        const publicIdentity = player.alias || "Игрок";
+        const couponReport = {
+          playerName: publicIdentity,
+          cellId: dropCell,
+          at: issuedAt,
+          code: chosen.promoCode,
+          discountPercent: chosen.discountPercent,
+        };
+        queueRollDelivery(player.id, async () => {
+          await Promise.all([
+            sendTelegramMessageToAdmin(
+              formatIssuedCouponReport({ ...couponReport, playerName: player.name }, true),
+              undefined,
+              true
+            ),
+            sendPrivateTurnReport(
+              [formatIssuedCouponReport(couponReport, false)],
+              [formatIssuedCouponReport(couponReport, true)]
+            ),
+          ]);
+        });
 
         addLog({
           id: "drop_" + Date.now(),

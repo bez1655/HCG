@@ -20,6 +20,8 @@ services:
       - INTERNAL_API_SECRET=${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - TELEGRAM_GROUP_CHAT_ID=${TELEGRAM_GROUP_CHAT_ID}
+      - TELEGRAM_INFO_REPORT_CHAT_ID=${TELEGRAM_INFO_REPORT_CHAT_ID:-}
+      - TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS=${TELEGRAM_INFO_REPORT_COUPON_ADMIN_IDS:-}
       - TELEGRAM_ADMIN_USERNAME=${TELEGRAM_ADMIN_USERNAME}
       # The SERVER sends turn requests, prize announcements and registration
       # alerts itself, so it needs the same proxy as the bot. Configuring only

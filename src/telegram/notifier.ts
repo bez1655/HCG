@@ -13,6 +13,12 @@ import path from "node:path";
 import { telegram as telegramConfig } from "../config/env";
 import { createLogger, errorContext } from "../utils/logger";
 import { callTelegram } from "./transport";
+import {
+  configuredReportChatId,
+  couponAdminIds,
+  isPrivateReportChat,
+  mayDiscloseCoupon,
+} from "./reportChat";
 import { loadTelegramAdminHandles } from "../auth/telegramAdmins";
 
 const log = createLogger("Telegram");
@@ -124,7 +130,8 @@ export interface SentMessage {
 export async function sendMessage(
   chatId: string | number,
   text: string,
-  replyMarkup?: unknown
+  replyMarkup?: unknown,
+  protectContent = false
 ): Promise<SentMessage | null> {
   const token = telegramConfig.botToken;
   if (!token || !chatId) return null;
@@ -142,6 +149,7 @@ export async function sendMessage(
       parse_mode: "HTML",
     };
     if (replyMarkup) payload.reply_markup = replyMarkup;
+    if (protectContent) payload.protect_content = true;
 
     // Goes through src/telegram/transport.ts rather than global fetch: the
     // host may only reach Telegram through a proxy, and fetch() cannot use
@@ -150,6 +158,10 @@ export async function sendMessage(
     const reply = await callTelegram(token, "sendMessage", payload);
 
     if (!reply.ok) {
+      if (protectContent) {
+        log.warn("Telegram rejected a protected message", { status: reply.status });
+        return null;
+      }
       log.error("Telegram rejected a message", {
         status: reply.status,
         chat: typeof resolved === "string" ? resolved : String(resolved),
@@ -172,7 +184,8 @@ export async function sendMessage(
     }
     return null;
   } catch (err) {
-    log.error("Failed to send message", errorContext(err));
+    if (protectContent) log.warn("Failed to send a protected message");
+    else log.error("Failed to send message", errorContext(err));
     return null;
   }
 }
@@ -213,20 +226,94 @@ export async function sendGroupMessage(text: string): Promise<void> {
   if (telegramConfig.groupChatId) await sendMessage(telegramConfig.groupChatId, text);
 }
 
+/** Park the short roll only when the explicit private destination reuses the group ID. */
+export function turnReportReplacesGroupRoll(): boolean {
+  const id = configuredReportChatId(telegramConfig.infoReportChatId);
+  return !!id && id === telegramConfig.groupChatId?.trim();
+}
+
+async function getTelegramResult(
+  token: string,
+  method: string,
+  params: Record<string, unknown>
+): Promise<unknown> {
+  const reply = await callTelegram(token, method, params);
+  if (!reply.ok) return undefined;
+  const body = JSON.parse(reply.body) as { ok?: boolean; result?: unknown };
+  return body.ok === true ? body.result : undefined;
+}
+
+async function canSendCouponToReportChat(
+  token: string,
+  id: string,
+  chat: unknown
+): Promise<boolean> {
+  const allowed = couponAdminIds(telegramConfig.infoReportCouponAdminIds);
+  if (!allowed.size || (chat as { has_visible_history?: boolean }).has_visible_history === true) {
+    return false;
+  }
+  try {
+    const me = (await getTelegramResult(token, "getMe", {})) as { id?: number } | undefined;
+    if (typeof me?.id !== "number") return false;
+    const target = { chat_id: id };
+    const [botMember, administrators] = await Promise.all([
+      getTelegramResult(token, "getChatMember", { ...target, user_id: me.id }),
+      getTelegramResult(token, "getChatAdministrators", target),
+    ]);
+    const count = await getTelegramResult(token, "getChatMemberCount", target);
+    return mayDiscloseCoupon({ chat, me, botMember, administrators, count, allowed });
+  } catch {
+    return false;
+  }
+}
+
+/** Validate the Telegram destination before every detailed report, never fall back to another chat. */
+export async function sendPrivateTurnReport(
+  parts: string[],
+  couponParts?: string[]
+): Promise<number> {
+  const id = configuredReportChatId(telegramConfig.infoReportChatId);
+  const token = telegramConfig.botToken;
+  if (!id || !token || !parts.length) return 0;
+
+  let chat: unknown;
+  try {
+    chat = await getTelegramResult(token, "getChat", { chat_id: id });
+    if (!isPrivateReportChat(id, chat)) {
+      log.warn("Configured turn report destination is not a private supergroup");
+      return 0;
+    }
+  } catch {
+    log.warn("Could not verify the private turn report destination");
+    return 0;
+  }
+
+  const messages =
+    couponParts && (await canSendCouponToReportChat(token, id, chat)) ? couponParts : parts;
+  let delivered = 0;
+  for (const part of messages) {
+    if (!(await sendMessage(id, part, undefined, true))) break;
+    delivered++;
+  }
+  return delivered;
+}
+
 /** Send by username, falling back to the raw handle when unmapped. */
 export async function sendToUsername(
   username: string,
   text: string,
-  replyMarkup?: unknown
+  replyMarkup?: unknown,
+  protectContent = false
 ): Promise<SentMessage | null> {
   const chatId = getChatId(username);
-  return sendMessage(chatId ?? normalise(username), text, replyMarkup);
+  return sendMessage(chatId ?? normalise(username), text, replyMarkup, protectContent);
 }
 
 /** Notify ALL administrators (from .env and admin_list.json). */
 export async function sendToAdmin(
   text: string,
-  replyMarkup?: unknown
+  replyMarkup?: unknown,
+  protectContent = false
 ): Promise<SentMessage | null> {
   const dataDir = usersFile ? path.dirname(usersFile) : process.env.DATA_DIR || "./data";
   const adminHandles = loadTelegramAdminHandles(dataDir, telegramConfig.adminUsername);
@@ -247,10 +334,11 @@ export async function sendToAdmin(
   let primaryResult: SentMessage | null = null;
   for (const handle of adminHandles) {
     try {
-      const res = await sendToUsername(handle, text, replyMarkup);
+      const res = await sendToUsername(handle, text, replyMarkup, protectContent);
       if (!primaryResult && res) primaryResult = res;
     } catch (e) {
-      log.error(`Failed to send admin notification to ${handle}`, errorContext(e));
+      if (protectContent) log.warn("Failed to deliver a protected admin notification");
+      else log.error(`Failed to send admin notification to ${handle}`, errorContext(e));
     }
   }
 

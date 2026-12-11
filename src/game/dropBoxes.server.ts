@@ -9,10 +9,25 @@ export function generateDropBoxOptions(): DropBoxOption[] {
       title: `Скидка ${discount}% в Hapstore`,
       description: `Купон на скидку ${discount}% при покупке в магазине!`,
       type: "promo" as const,
+      discountPercent: discount,
     };
   });
 }
 
-export function issueDropCoupon(option: DropBoxOption): DropBoxOption {
-  return { ...option, promoCode: `HAP-${randomUUID().replace(/-/g, "").toUpperCase()}` };
+export type IssuedDropCoupon = DropBoxOption & { promoCode: string };
+
+export function issueDropCoupon(option: DropBoxOption): IssuedDropCoupon {
+  const discount = option.discountPercent;
+  const legacy = /^Скидка (10|15)% в Hapstore$/.exec(option.title);
+  const discountPercent =
+    typeof discount === "number" && Number.isInteger(discount) && discount >= 1 && discount <= 100
+      ? discount
+      : legacy
+        ? Number(legacy[1])
+        : undefined;
+  return {
+    ...option,
+    discountPercent,
+    promoCode: `HAP-${randomUUID().replace(/-/g, "").toUpperCase()}`,
+  };
 }
