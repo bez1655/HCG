@@ -4,7 +4,7 @@
  */
 export function configuredReportChatId(value: string | undefined): string | undefined {
   const id = value?.trim();
-  return id && /^-100\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? id : undefined;
+  return id && /^-[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? id : undefined;
 }
 
 export function isPrivateReportChat(id: string, value: unknown): boolean {
@@ -14,7 +14,7 @@ export function isPrivateReportChat(id: string, value: unknown): boolean {
     typeof chat.id === "number" &&
     Number.isSafeInteger(chat.id) &&
     String(chat.id) === id &&
-    chat.type === "supergroup" &&
+    (chat.type === "group" || chat.type === "supergroup") &&
     (chat.username === undefined || chat.username === "") &&
     (chat.active_usernames === undefined ||
       (Array.isArray(chat.active_usernames) && chat.active_usernames.length === 0)) &&
@@ -50,8 +50,10 @@ export function mayDiscloseCoupon(input: {
   const me = object(input.me);
   const own = object(input.botMember);
   const ownUser = object(own.user);
+  const chat = object(input.chat);
   if (
-    object(input.chat).has_visible_history === true ||
+    (chat.type !== "group" && chat.type !== "supergroup") ||
+    (chat.has_visible_history !== undefined && chat.has_visible_history !== false) ||
     !input.allowed.size ||
     typeof me.id !== "number" ||
     me.id <= 0 ||

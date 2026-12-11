@@ -249,7 +249,8 @@ async function canSendCouponToReportChat(
   chat: unknown
 ): Promise<boolean> {
   const allowed = couponAdminIds(telegramConfig.infoReportCouponAdminIds);
-  if (!allowed.size || (chat as { has_visible_history?: boolean }).has_visible_history === true) {
+  const targetChat = chat as { has_visible_history?: boolean };
+  if (!allowed.size || targetChat.has_visible_history === true) {
     return false;
   }
   try {
@@ -280,7 +281,7 @@ export async function sendPrivateTurnReport(
   try {
     chat = await getTelegramResult(token, "getChat", { chat_id: id });
     if (!isPrivateReportChat(id, chat)) {
-      log.warn("Configured turn report destination is not a private supergroup");
+      log.warn("Configured turn report destination is not a private group");
       return 0;
     }
   } catch {

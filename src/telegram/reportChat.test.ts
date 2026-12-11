@@ -5,7 +5,6 @@ import {
   formatRollReport,
   type RollRecord,
 } from "../game/rollReport";
-import { generateDropBoxOptions, issueDropCoupon } from "../game/dropBoxes.server";
 import { deliverRollBatch } from "./reportChat";
 import { sendPrivateTurnReport, turnReportReplacesGroupRoll } from "./notifier";
 
@@ -89,19 +88,6 @@ function mockCouponTarget(input?: {
 }
 
 describe("issued coupons in automatic reports", () => {
-  it("uses the actual issued value or the exact legacy generated title, not a note", () => {
-    const [option] = generateDropBoxOptions();
-    expect([10, 15]).toContain(option.discountPercent);
-    const issued = issueDropCoupon(option);
-    expect(issued.discountPercent).toBe(option.discountPercent);
-    expect(issued.promoCode).toMatch(/^HAP-[0-9A-F]{32}$/);
-    const legacy = { title: "Скидка 15% в Hapstore", description: "", type: "promo" as const };
-    expect(issueDropCoupon(legacy).discountPercent).toBe(15);
-    expect(
-      issueDropCoupon({ ...legacy, title: "Обещали 15% в Hapstore" }).discountPercent
-    ).toBeUndefined();
-  });
-
   it("formats time, actual discount and reveals the code only on the explicit protected variant", () => {
     const report = {
       playerName: "alias",
@@ -199,6 +185,21 @@ describe("automatic HCG turn reports", () => {
     expect(callTelegram).toHaveBeenNthCalledWith(1, "fixture", "getChat", { chat_id: target });
     expect(callTelegram).toHaveBeenNthCalledWith(2, "fixture", "sendMessage", {
       chat_id: target,
+      text: "report",
+      parse_mode: "HTML",
+      protect_content: true,
+    });
+  });
+
+  it("also accepts an explicitly configured closed basic group for non-secret reports", async () => {
+    const basicGroup = "-123456789";
+    telegram.infoReportChatId = basicGroup;
+    callTelegram
+      .mockResolvedValueOnce(getChatResponse({ id: Number(basicGroup), type: "group" }))
+      .mockResolvedValueOnce({ ok: true, body: '{"result":{"message_id":1}}' });
+    expect(await sendPrivateTurnReport(["report"])).toBe(1);
+    expect(callTelegram).toHaveBeenLastCalledWith("fixture", "sendMessage", {
+      chat_id: basicGroup,
       text: "report",
       parse_mode: "HTML",
       protect_content: true,

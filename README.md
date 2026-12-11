@@ -60,8 +60,8 @@ without them):
 Optional:
 
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_GROUP_CHAT_ID`, `TELEGRAM_ADMIN_USERNAME`
-- `TELEGRAM_INFO_REPORT_CHAT_ID`: optional numeric `-100…` ID of the explicitly
-  approved private admin supergroup for detailed turn-batch reports. Check the
+- `TELEGRAM_INFO_REPORT_CHAT_ID`: optional negative numeric ID of the explicitly approved
+  private admin group for detailed turn-batch reports. Check the
   members before enabling it. For the existing Log HCG group, set its exact ID
   here only if it is the approved closed group. The server verifies the numeric
   ID, group type, and absence of public usernames or a linked channel through
