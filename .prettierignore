@@ -4,3 +4,5 @@ coverage
 public
 package-lock.json
 bot/package-lock.json
+apk/www
+apk/android

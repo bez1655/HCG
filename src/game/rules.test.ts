@@ -341,4 +341,3 @@ describe("Cyber-Devices — Shield (Файрвол)", () => {
     expect(withShield.shieldBlocked).toBe(true);
   });
 });
-

@@ -113,7 +113,10 @@ describe("the overlay cannot stall the browser", () => {
   it("keeps the keyframes free of interpolation", () => {
     // Unique @keyframes names per roll meant the browser could never reuse a
     // parsed stylesheet. The CSS is now a constant.
-    const css = SOURCE.slice(SOURCE.indexOf("const CSS = `"), SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `")));
+    const css = SOURCE.slice(
+      SOURCE.indexOf("const CSS = `"),
+      SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `"))
+    );
     expect(css).not.toMatch(/@keyframes [\w-]*\$\{/);
     expect(css).not.toMatch(/\$\{(face|result|diceId|targetNumber)/);
   });
@@ -155,8 +158,8 @@ describe("the parent cannot get stuck", () => {
   const board = fs.readFileSync(path.join(__dirname, "BoardView.tsx"), "utf-8");
 
   it("mounts a fresh component per roll", () => {
-    expect(board).toMatch(/key=\{rollSessionRef\.current\}/);
-    expect(board).toMatch(/rollSessionRef\.current \+= 1/);
+    expect(board).toMatch(/key=\{rollSession\}/);
+    expect(board).toMatch(/setRollSession\(\(session\) => session \+ 1\)/);
   });
 
   it("keeps an independent timeout as a backstop", () => {

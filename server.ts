@@ -1,10 +1,11 @@
+import { logsForPlayers } from "./src/game/publicLog.server";
 import fs from "fs";
 import express from "express";
 import http from "http";
 import path from "path";
 import { Server } from "socket.io";
 import { createServer as createViteServer } from "vite";
-import { CellType, GameState, Player, Cell, ChatMessage, GameLog, PrizeRecord } from "./src/types";
+import { CellType, GameState, Player, Cell, ChatMessage, GameLog } from "./src/types";
 import crypto from "crypto";
 import { hashPassword, verifyPassword, escapeHtml, generatePassword } from "./src/utils/security";
 import * as firestore from "./src/persistence/firestore";
@@ -33,7 +34,11 @@ import {
 } from "./src/game/telegramIdentity";
 // Правило видимости применяет клиент (доска и админка); серверу нужны только
 // проверка настройки и значение по умолчанию.
-import { normaliseHideAfterHours, DEFAULT_HIDE_AFTER_HOURS, isTokenVisible } from "./src/game/presence";
+import {
+  normaliseHideAfterHours,
+  DEFAULT_HIDE_AFTER_HOURS,
+  isTokenVisible,
+} from "./src/game/presence";
 import {
   isQuietHours,
   playersDueReminder,
@@ -59,7 +64,6 @@ import {
   pairAsks,
   formatTurnJournalHtml,
   formatTurnJournalText,
-  type TurnAskRow,
   type TurnJournalEntry,
 } from "./src/game/turnJournal";
 import defaultCellsData from "./src/game/data/cells.json" with { type: "json" };
@@ -242,7 +246,9 @@ function isAdminPlayer(p?: Player | null): boolean {
     p.telegramUsername ? `@${p.telegramUsername}` : null,
     ...(p.previousHandles || []),
   ];
-  return handles.some((h) => !!h && isTelegramAdminHandle(h, DATA_DIR, telegramConfig.adminUsername));
+  return handles.some(
+    (h) => !!h && isTelegramAdminHandle(h, DATA_DIR, telegramConfig.adminUsername)
+  );
 }
 
 ensureDir(DATA_DIR);
@@ -258,7 +264,7 @@ initRegistrations(DATA_DIR);
 // Tracks every URL open, visitor, registered player, and uninvited applicant.
 initAccessJournal(
   DATA_DIR,
-  () => (typeof gameState !== "undefined" && gameState?.players) ? gameState.players : [],
+  () => (typeof gameState !== "undefined" && gameState?.players ? gameState.players : []),
   () => listRegistrationRequests()
 );
 
@@ -302,7 +308,6 @@ function takenAliases(): string[] {
   return gameState.players.map((p) => p.alias).filter((a): a is string => Boolean(a));
 }
 
-
 /** Имя игрока, которое разрешено показать остальным участникам. */
 function attachRpgAndMaybeEncounter(
   socket: { emit: (ev: string, payload: unknown) => void },
@@ -321,25 +326,6 @@ function shownName(player: { alias?: string; name?: string }): string {
   return publicName(player);
 }
 
-/**
- * Журнал читают игроки. Хендл администратора туда не должен попадать:
- * иначе любой участник узнает личный Telegram организатора.
- */
-function maskAdminIdentityInLog(message: string): string {
-  return message
-    .replace(/через Telegram Bot\s+@?[A-Za-z0-9_]+/gi, "администратором")
-    .replace(/одобрено в Telegram:\s+@?[A-Za-z0-9_]+/gi, "одобрено администратором")
-    .replace(/\s*\(@[A-Za-z0-9_]{3,32}\)/g, "")
-    .replace(/\s*\(через Telegram Bot [^)]+\)/gi, "");
-}
-
-function logsForPlayers(logs: GameLog[]): GameLog[] {
-  // Prize logs and administrative operations remain in the admin journal.
-  return logs.filter((l) => !/^(bonus_|win_|drop_|rpg_)/.test(l.id) && !/приз|бонус|купон|HAP-|кристалл|скидк/i.test(l.message) && l.type !== "admin")
-    .map((l) => ({ ...l, message: maskAdminIdentityInLog(l.message).replace(/@[A-Za-z0-9_]{3,32}/g, "игрок") }));
-}
-
-
 /** Игроки, названные администратором в сообщении чата. */
 function findMentionedPlayers(text: string): Player[] {
   return findMentions(
@@ -354,7 +340,6 @@ function findMentionedPlayers(text: string): Player[] {
  * Настоящий хендл заменён псевдонимом, телеграм-поля вырезаны. Всё, что
  * уходит клиенту без роли администратора, проходит через это.
  */
-
 
 function reserveHorrorAliases(): void {
   let added = 0;
@@ -400,7 +385,6 @@ ${escapeHtml(player.name)}`
   return { from, to: next };
 }
 
-
 function pushPrize(player: Player, bonus: NonNullable<Player["activeBonus"]>): void {
   if (!player.prizeLog) player.prizeLog = [];
   player.prizeLog.push({
@@ -415,8 +399,19 @@ function pushPrize(player: Player, bonus: NonNullable<Player["activeBonus"]>): v
 function markPrizeRedeemed(player: Player, label: string): void {
   if (!player.prizeLog) return;
   const active = player.activeBonus;
-  const open = [...player.prizeLog].reverse().find((r) => !r.redeemed && r.at === active?.receivedAt && r.name === active?.name && r.cellId === active?.cellId)
-    || [...player.prizeLog].reverse().find((r) => !r.redeemed && (r.extra === label || r.name === label));
+  const open =
+    [...player.prizeLog]
+      .reverse()
+      .find(
+        (r) =>
+          !r.redeemed &&
+          r.at === active?.receivedAt &&
+          r.name === active?.name &&
+          r.cellId === active?.cellId
+      ) ||
+    [...player.prizeLog]
+      .reverse()
+      .find((r) => !r.redeemed && (r.extra === label || r.name === label));
   if (open) {
     open.redeemed = true;
     open.redeemedAt = Date.now();
@@ -430,7 +425,13 @@ function applyShopPrize(player: Player, incoming: NonNullable<Player["activeBonu
   if (!previous || replaced) {
     if (previous && player.prizeLog) {
       // A displaced prize was not issued at the shop. Remove its pending record.
-      const idx = player.prizeLog.findIndex((r) => !r.redeemed && r.at === previous.receivedAt && r.name === previous.name && r.cellId === previous.cellId);
+      const idx = player.prizeLog.findIndex(
+        (r) =>
+          !r.redeemed &&
+          r.at === previous.receivedAt &&
+          r.name === previous.name &&
+          r.cellId === previous.cellId
+      );
       if (idx >= 0) player.prizeLog.splice(idx, 1);
     }
     pushPrize(player, incoming);
@@ -442,7 +443,9 @@ function applyShopPrize(player: Player, incoming: NonNullable<Player["activeBonu
 function consumePlayerBonus(player: Player, couponExtra?: string): string | null {
   // 1. Погашение конкретного купона/промокода из кейса или приза по extra/name
   if (couponExtra && player.prizeLog) {
-    const coupon = player.prizeLog.find((r) => !r.redeemed && (r.extra === couponExtra || r.name === couponExtra));
+    const coupon = player.prizeLog.find(
+      (r) => !r.redeemed && (r.extra === couponExtra || r.name === couponExtra)
+    );
     if (coupon) {
       coupon.redeemed = true;
       coupon.redeemedAt = Date.now();
@@ -469,7 +472,9 @@ function consumePlayerBonus(player: Player, couponExtra?: string): string | null
 
   // 3. Если активного бонуса нет, но есть непогашенные купоны из кейсов в prizeLog
   if (player.prizeLog && player.prizeLog.length > 0) {
-    const openCoupon = [...player.prizeLog].reverse().find((r) => !r.redeemed && r.name !== "Ключ ядра");
+    const openCoupon = [...player.prizeLog]
+      .reverse()
+      .find((r) => !r.redeemed && r.name !== "Ключ ядра");
     if (openCoupon) {
       openCoupon.redeemed = true;
       openCoupon.redeemedAt = Date.now();
@@ -481,7 +486,9 @@ function consumePlayerBonus(player: Player, couponExtra?: string): string | null
 }
 
 /** Возвращает все невыданные призы игрока: и активный бонус, и купоны кейсов */
-function getUnredeemedPrizesForPlayer(p: Player): Array<{ prize: string; extra?: string; isCoupon?: boolean; at?: number }> {
+function getUnredeemedPrizesForPlayer(
+  p: Player
+): Array<{ prize: string; extra?: string; isCoupon?: boolean; at?: number }> {
   const result: Array<{ prize: string; extra?: string; isCoupon?: boolean; at?: number }> = [];
 
   if (p.activeBonus) {
@@ -500,10 +507,10 @@ function getUnredeemedPrizesForPlayer(p: Player): Array<{ prize: string; extra?:
         const isMegaCrystal = r.name.includes("МЕГА") || (r.extra && r.extra.includes("МЕГА"));
 
         // Не дублируем, если эта же запись отражена в activeBonus
-        const isSameAsActive = p.activeBonus && (
-          (r.at === p.activeBonus.receivedAt && r.name === p.activeBonus.name) ||
-          (r.extra === (p.activeBonus.extra || p.activeBonus.name))
-        );
+        const isSameAsActive =
+          p.activeBonus &&
+          ((r.at === p.activeBonus.receivedAt && r.name === p.activeBonus.name) ||
+            r.extra === (p.activeBonus.extra || p.activeBonus.name));
         if (isSameAsActive) continue;
 
         // Если это обычный магазинный бонус, но у игрока уже есть activeBonus —
@@ -514,7 +521,9 @@ function getUnredeemedPrizesForPlayer(p: Player): Array<{ prize: string; extra?:
 
         const display = isCoupon
           ? `${r.name} (${r.extra})`
-          : (r.extra && r.extra !== r.name ? `${r.name} (${r.extra})` : r.name);
+          : r.extra && r.extra !== r.name
+            ? `${r.name} (${r.extra})`
+            : r.name;
         result.push({
           prize: display,
           extra: r.extra,
@@ -536,8 +545,14 @@ function getUnredeemedPrizesForPlayer(p: Player): Array<{ prize: string; extra?:
  */
 function maskChatMessage(m: ChatMessage, viewerId?: string): ChatMessage {
   const author = gameState.players.find((p) => p.id === m.senderId);
-  return { ...m, senderId: visiblePlayerId(m.senderId, viewerId)!, senderName: author ? publicName(author) : (m.isAdmin ? "Администратор" : "Игрок"),
-    replyTo: m.replyTo ? { ...m.replyTo, senderName: m.replyTo.senderName.replace(/@[A-Za-z0-9_]{3,32}/g, "Игрок") } : undefined };
+  return {
+    ...m,
+    senderId: visiblePlayerId(m.senderId, viewerId)!,
+    senderName: author ? publicName(author) : m.isAdmin ? "Администратор" : "Игрок",
+    replyTo: m.replyTo
+      ? { ...m.replyTo, senderName: m.replyTo.senderName.replace(/@[A-Za-z0-9_]{3,32}/g, "Игрок") }
+      : undefined,
+  };
 }
 
 /**
@@ -564,7 +579,6 @@ const MAX_LOGS_IN_STATE = 300;
 const LOG_ARCHIVE_FILE = path.join(DATA_DIR, "game-logs-archive.jsonl");
 const MOVES_FILE = path.join(DATA_DIR, "player-moves.jsonl");
 const TURN_JOURNAL_FILE = path.join(DATA_DIR, "turn-requests.jsonl");
-
 
 function loadTurnEntries(): TurnJournalEntry[] {
   if (!fs.existsSync(TURN_JOURNAL_FILE)) return [];
@@ -635,9 +649,14 @@ function hydrateTurnJournal(): void {
     gameState.players
   );
   if (fromLogs.length === 0) return;
-  const have = new Set(fromFile.map((e) => JSON.stringify([e.kind, e.playerId, e.name, e.requested, e.granted, e.timeLabel])));
+  const have = new Set(
+    fromFile.map((e) =>
+      JSON.stringify([e.kind, e.playerId, e.name, e.requested, e.granted, e.timeLabel])
+    )
+  );
   const extra = fromLogs.filter(
-    (e) => !have.has(JSON.stringify([e.kind, e.playerId, e.name, e.requested, e.granted, e.timeLabel]))
+    (e) =>
+      !have.has(JSON.stringify([e.kind, e.playerId, e.name, e.requested, e.granted, e.timeLabel]))
   );
   if (extra.length === 0) return;
   const lines = extra.map((e) => JSON.stringify(e)).join("\n") + "\n";
@@ -648,8 +667,6 @@ function hydrateTurnJournal(): void {
     log.error("Could not hydrate turn journal", errorContext(err));
   }
 }
-
-
 
 /**
  * Build marker for the game server.
@@ -782,8 +799,7 @@ function migrateState(raw: any): GameState {
         Array.isArray(p.prizeLog) &&
         p.prizeLog.some(
           (r: any) =>
-            r.redeemed &&
-            (r.name?.includes("МЕГА") || r.extra?.includes("МЕГА") || r.cellId === 64)
+            r.redeemed && (r.name?.includes("МЕГА") || r.extra?.includes("МЕГА") || r.cellId === 64)
         );
       if (hasRedeemedMega) {
         p.confirmedLaps = Math.max(p.confirmedLaps || 0, p.lapsCompleted || 1);
@@ -878,22 +894,20 @@ function recordPlayerMove(
     if (err) log.error("Could not append player move", errorContext(err));
   });
 
-  const who = player.alias
-    ? `<b>${escapeHtml(player.alias)}</b> (${escapeHtml(player.name)})`
-    : `<b>${escapeHtml(player.name)}</b>`;
+  // A group audience must not see real Telegram handles, prize details or coupons.
+  const who = `<b>${escapeHtml(player.alias || "Игрок")}</b>`;
   let line = `📜 ${who}`;
   if (move.kind === "roll") {
     const from = move.fromCell != null ? `${move.fromCell} ➔ ` : "";
     line += `\n🎲 ${from}<b>${move.toCell ?? "?"}</b> · кубик ${move.steps ?? "?"}`;
-    if (move.note) line += `\n<i>${escapeHtml(move.note)}</i>`;
   } else if (move.kind === "admin") {
     line += `\n🛠️ админ: ${move.fromCell} ➔ <b>${move.toCell}</b>`;
   } else if (move.kind === "restart") {
     line += `\n🔄 новый круг с клетки ${move.fromCell ?? "?"} на 0`;
   } else if (move.kind === "skip") {
-    line += `\n⏳ пропуск хода`;
+    line += "\n⏳ пропуск хода";
   } else {
-    line += `\n${escapeHtml(move.note || move.kind)}`;
+    return;
   }
   void sendGroupMessage(line);
 }
@@ -1100,11 +1114,9 @@ function flushRollReport(player: Player, force = false): void {
     rollReportDebounceTimers.delete(player.id);
   }
 
-  // Если выпал приз, кейс-дроп или финиш — отправляем немедленно, не задерживая админа!
-  const hasPrizeOrDrop =
-    rolls.some((r) => r.awardedBonus || r.isDropBox || r.finished) || !!player.pendingDropBox;
-
-  if (remaining > 0 && !force && !hasPrizeOrDrop) {
+  // Prize and coupon notifications already go directly to the administrator.
+  // Keep the separate roll summary grouped by batch (or inactivity timeout).
+  if (remaining > 0 && !force) {
     // Дебаунс 5 секунд: если игрок прервал серию или закрыл браузер,
     // отчёт уйдёт через 5 секунд и не зависнет в памяти на часы!
     const timer = setTimeout(() => {
@@ -1133,8 +1145,7 @@ function flushRollReport(player: Player, force = false): void {
   });
   if (text) {
     void sendTelegramMessageToAdmin(text);
-    // Та же сводка пачки — в закрытую группу.
-    void sendGroupMessage(text);
+    // Full prize summary is private; the group receives only sanitized movement history.
   }
 }
 
@@ -1345,8 +1356,7 @@ function approveTurn(
 
   addLog({
     id: "approve_" + Date.now(),
-    message:
-      `👑 Игроку ${shownName(player)} одобрено ${turns} ${pluralizeTurns(turns)} (без ограничения по времени).`,
+    message: `👑 Игроку ${shownName(player)} одобрено ${turns} ${pluralizeTurns(turns)} (без ограничения по времени).`,
     timestamp: new Date().toLocaleTimeString(),
     type: "admin",
   });
@@ -1364,7 +1374,7 @@ function approveTurn(
     let msg =
       turns > 1
         ? `ПОРА СДЕЛАТЬ БРОСОК — вам одобрено ${turns} ${pluralizeTurns(turns)} подряд, ` +
-            `ждать одобрения между ними не нужно.`
+          `ждать одобрения между ними не нужно.`
         : "ПОРА СДЕЛАТЬ БРОСОК";
     if (bonusGift) {
       msg += `\n\n🎁 <b>Подарок от магазина Hapstore:</b>\nВам начислен бонусный кибер-девайс: <b>${bonusGift}</b>! Активируйте его перед броском на игровом поле.`;
@@ -1418,16 +1428,12 @@ function rejectTurn(playerId: string, rejectedBy?: string): ApproveTurnResult {
    * эффекта не было; зато состояние оставалось «полуоткрытым» и скрывало
    * настоящую ошибку в approveTurn при тестировании.
    */
-  if (gameState.currentPlayerId === player.id) {
-    // Не закрывать поле всем сразу: у другого игрока может быть живая пачка
-    // одобренных ходов, а turnStatus — общий флаг.
-    gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
-  }
+  // This is a global indicator; the current-player pointer can be stale.
+  gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
 
   addLog({
     id: "reject_" + Date.now(),
-    message:
-      `❌ Запрос хода для игрока ${shownName(player)} отклонен администратором.`,
+    message: `❌ Запрос хода для игрока ${shownName(player)} отклонен администратором.`,
     timestamp: new Date().toLocaleTimeString(),
     type: "admin",
   });
@@ -1943,8 +1949,7 @@ async function start() {
             patch.currentPlayerId = visiblePlayerId(gameState.currentPlayerId, viewerId);
             patch.turnRequestUserId = visiblePlayerId(gameState.turnRequestUserId, viewerId);
           }
-        }
-        else if (slice === "players") {
+        } else if (slice === "players") {
           patch.players = forAdmin
             ? gameState.players.map((p) => ({ ...p }))
             : gameState.players.map((p) => playerForViewer(p, viewerId));
@@ -1962,7 +1967,10 @@ async function start() {
     const forAdmins = build(true);
 
     for (const sock of io.sockets.sockets.values()) {
-      sock.emit("state:patch", sock.data?.role === "admin" ? forAdmins : build(false, sock.data?.playerId));
+      sock.emit(
+        "state:patch",
+        sock.data?.role === "admin" ? forAdmins : build(false, sock.data?.playerId)
+      );
     }
   }
 
@@ -2138,10 +2146,15 @@ async function start() {
 
   // API endpoints
   app.get("/api/state", (req, res) => {
-    const token = typeof req.headers.authorization === "string" ? req.headers.authorization.replace(/^Bearer\s+/i, "") : "";
+    const token =
+      typeof req.headers.authorization === "string"
+        ? req.headers.authorization.replace(/^Bearer\s+/i, "")
+        : "";
     const session = token ? verifySessionToken(token) : null;
     res.setHeader("Cache-Control", "no-store");
-    res.json(session && isAdminHttpRequest(req) ? gameState : publicGameState(gameState, session?.sub));
+    res.json(
+      session && isAdminHttpRequest(req) ? gameState : publicGameState(gameState, session?.sub)
+    );
   });
 
   app.post(
@@ -2191,7 +2204,7 @@ async function start() {
       saveState();
       broadcastSlices("players");
     }
-    res.json({ success: true, renamed: Boolean(player && (player.name === handle)) });
+    res.json({ success: true, renamed: Boolean(player && player.name === handle) });
   });
 
   /**
@@ -2319,9 +2332,7 @@ async function start() {
     res.json({
       success: true,
       registered: Boolean(player),
-      pending: Boolean(
-        handle && listRegistrationRequests().find((r) => r.username === handle)
-      ),
+      pending: Boolean(handle && listRegistrationRequests().find((r) => r.username === handle)),
       name: player?.name,
       alias: player?.alias,
       characterClass: player?.characterClass,
@@ -2693,7 +2704,7 @@ async function start() {
         return res.status(403).json({ error: verified.error });
       }
 
-      const { id: tgId, username, first_name: firstName, last_name: lastName } = verified.user;
+      const { id: tgId, username, firstName, lastName } = verified.user;
       const handle = username ? normaliseHandle(username) : null;
       const clientIp = extractClientIp(req);
       const userAgent = req.headers["user-agent"] as string | undefined;
@@ -2710,7 +2721,7 @@ async function start() {
         userAgent,
       });
 
-      let player = findPlayerByTelegram(gameState.players, { telegramId: tgId, handle });
+      const player = findPlayerByTelegram(gameState.players, { telegramId: tgId, handle });
       if (player && !player.telegramId) player.telegramId = tgId;
 
       const telegramAdmin = isTelegramAdminHandle(handle, DATA_DIR, telegramConfig.adminUsername);
@@ -2904,7 +2915,7 @@ async function start() {
     if (!parsed.ok) {
       return res.status(400).json({ error: parsed.error });
     }
-    const { target, text, admin } = parsed.data;
+    const { target, text } = parsed.data;
 
     const needle = target.toLowerCase().replace(/^@/, "");
     const player = gameState.players.find(
@@ -2958,7 +2969,7 @@ async function start() {
     if (!parsed.ok) {
       return res.status(400).json({ error: parsed.error });
     }
-    const { text, admin } = parsed.data;
+    const { text } = parsed.data;
 
     const recipients = gameState.players.filter(
       (p) => p.role === "player" && (p.telegramId || p.name)
@@ -2994,7 +3005,6 @@ async function start() {
       failed,
     });
   });
-
 
   app.get("/api/admin/turn-journal", requireInternalAuth, (req, res) => {
     const raw = typeof req.query.target === "string" ? req.query.target.trim() : "";
@@ -3060,7 +3070,9 @@ async function start() {
 
   app.post("/api/admin/approve-turn", (req, res) => {
     if (!isAdminHttpRequest(req, req.body && req.body.token)) {
-      return res.status(403).json({ error: "Одобрить ход может только администратор. Перезайдите в игру кнопкой ИГРАТЬ." });
+      return res.status(403).json({
+        error: "Одобрить ход может только администратор. Перезайдите в игру кнопкой ИГРАТЬ.",
+      });
     }
     const playerId = String((req.body && (req.body.playerId || req.body.pId)) || "");
     if (!playerId) return res.status(400).json({ error: "Не указан игрок." });
@@ -3068,7 +3080,8 @@ async function start() {
       confirmBonusUse: req.body.confirmBonusUse === true,
       turns: typeof req.body.turns === "number" ? req.body.turns : undefined,
     });
-    if (!result.ok) return res.status(400).json({ error: result.error || "Не удалось одобрить ход." });
+    if (!result.ok)
+      return res.status(400).json({ error: result.error || "Не удалось одобрить ход." });
     saveState();
     broadcastState();
     return res.json({ success: true, playerId, turnsApproved: result.player?.turnsApproved ?? 0 });
@@ -3096,7 +3109,9 @@ async function start() {
     if (item !== "shield" && item !== "loaded_dice" && item !== "magnet") {
       return res.status(400).json({ error: "Неизвестный девайс." });
     }
-    const player = gameState.players.find((p) => p.id === playerId || p.name === playerId || p.alias === playerId);
+    const player = gameState.players.find(
+      (p) => p.id === playerId || p.name === playerId || p.alias === playerId
+    );
     if (!player) return res.status(404).json({ error: "Игрок не найден." });
     if (!Array.isArray(player.inventory)) player.inventory = [];
     player.inventory.push(item);
@@ -3113,16 +3128,21 @@ async function start() {
       (req.body && req.body.token) ||
       "";
     if (!isAdminHttpRequest(req, token)) {
-      return res.status(403).json({ error: "Списать бонус или погасить купон может только администратор." });
+      return res
+        .status(403)
+        .json({ error: "Списать бонус или погасить купон может только администратор." });
     }
-    const needle = String((req.body && (req.body.playerId || req.body.pId || req.body.target)) || "");
+    const needle = String(
+      (req.body && (req.body.playerId || req.body.pId || req.body.target)) || ""
+    );
     const coupon = typeof req.body?.coupon === "string" ? req.body.coupon : undefined;
     const player = gameState.players.find(
       (p) => p.id === needle || p.name === needle || p.alias === needle
     );
     if (!player) return res.status(404).json({ error: "Игрок не найден." });
     const label = consumePlayerBonus(player, coupon);
-    if (!label) return res.status(400).json({ error: "Нет активного бонуса или непогашенного купона." });
+    if (!label)
+      return res.status(400).json({ error: "Нет активного бонуса или непогашенного купона." });
     addLog({
       id: "bonus_consume_" + Date.now(),
       message: `✅ Администратор списал/погасил «${label}» игрока ${shownName(player)}.`,
@@ -3142,7 +3162,9 @@ async function start() {
       (req.body && req.body.token) ||
       "";
     if (!isAdminHttpRequest(req, token)) {
-      return res.status(403).json({ error: "Подтвердить прохождение круга может только администратор." });
+      return res
+        .status(403)
+        .json({ error: "Подтвердить прохождение круга может только администратор." });
     }
     const needle = String((req.body && (req.body.playerId || req.body.pId || req.body.id)) || "");
     const player = gameState.players.find(
@@ -3152,9 +3174,7 @@ async function start() {
 
     const reqLaps = typeof req.body.laps === "number" ? req.body.laps : 0;
     const targetLaps =
-      reqLaps > 0
-        ? reqLaps
-        : Math.max(player.lapsCompleted || 1, (player.confirmedLaps || 0) + 1);
+      reqLaps > 0 ? reqLaps : Math.max(player.lapsCompleted || 1, (player.confirmedLaps || 0) + 1);
 
     player.confirmedLaps = targetLaps;
     if ((player.lapsCompleted || 0) < targetLaps) {
@@ -3168,15 +3188,12 @@ async function start() {
       type: "admin",
     });
 
-    const targetSocket = playerSockets.get(player.id);
-    if (targetSocket) {
-      targetSocket.emit("toast:achievement", {
-        title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
-        message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
-        icon: "🎖️",
-        type: "lap",
-      });
-    }
+    io.to(`player:${player.id}`).emit("toast:achievement", {
+      title: "КЛЮЧ ЯДРА ПОДТВЕРЖДЁН!",
+      message: `Администратор подтвердил прохождение круга ${targetLaps}! Медаль добавлена к вашему имени.`,
+      icon: "🎖️",
+      type: "lap",
+    });
 
     saveState();
     broadcastState();
@@ -3191,7 +3208,9 @@ async function start() {
       (req.body && req.body.token) ||
       "";
     if (!isAdminHttpRequest(req, token)) {
-      return res.status(403).json({ error: "Перенести фишку может только администратор. Перезайдите кнопкой ИГРАТЬ." });
+      return res
+        .status(403)
+        .json({ error: "Перенести фишку может только администратор. Перезайдите кнопкой ИГРАТЬ." });
     }
     const needle = String((req.body && (req.body.playerId || req.body.id)) || "");
     const cellRaw = req.body && req.body.cell;
@@ -3326,7 +3345,7 @@ async function start() {
         ? loginParsed.data.telegramUsername.replace(/^@/, "").toLowerCase()
         : "";
 
-      let existingPlayer =
+      const existingPlayer =
         (claimedTgId ? gameState.players.find((p) => p.telegramId === claimedTgId) : undefined) ||
         findPlayerByTelegram(gameState.players, {
           telegramId: claimedTgId,
@@ -3356,7 +3375,8 @@ async function start() {
           const owner = gameState.players.find((p) => p.telegramId === claimedTgId);
           if (owner && owner.id !== existingPlayer.id) {
             return res.status(403).json({
-              error: "Этот Telegram уже привязан к другому игроку. Чужой логин использовать нельзя.",
+              error:
+                "Этот Telegram уже привязан к другому игроку. Чужой логин использовать нельзя.",
             });
           }
         }
@@ -3425,8 +3445,7 @@ async function start() {
       username: connectedPlayer?.name,
     });
 
-    const isAdmin =
-      socket.data.role === "admin" || isAdminPlayer(connectedPlayer);
+    const isAdmin = socket.data.role === "admin" || isAdminPlayer(connectedPlayer);
     if (isAdmin) socket.data.role = "admin";
     log.debug("Client connected", {
       socket: socket.id,
@@ -3486,12 +3505,7 @@ async function start() {
      * ещё до первого хода. Администратору по-прежнему нужен полный вид.
      */
     const emitFullState = () => {
-      socket.emit(
-        "state:update",
-        isAdmin
-          ? gameState
-          : publicGameState(gameState, authPlayerId)
-      );
+      socket.emit("state:update", isAdmin ? gameState : publicGameState(gameState, authPlayerId));
     };
     emitFullState();
     socket.on("client:resync", emitFullState);
@@ -3590,592 +3604,601 @@ async function start() {
     // Roll Request
     socket.on("roll:request", (payload?: { useItem?: string }) => {
       try {
-      /*
-       * Unconditional entry log.
-       *
-       * Two rounds of diagnosis were spent on a log that showed no roll at
-       * all, which left the question open: did the click never reach the
-       * server, or did the handler bail out on one of its five silent
-       * returns? One line here separates those cases immediately.
-       */
-      log.info("roll:request received", {
-        authPlayerId,
-        role: socket.data.role,
-        turnStatus: gameState.turnStatus,
-        useItem: payload?.useItem,
-      });
-
-      /*
-       * Rate limit sized for batches, not for a single roll.
-       *
-       * Five rolls per ten seconds was fine while every roll needed its own
-       * approval. A player holding ten approved turns hits that wall halfway
-       * through and is told "слишком частые броски" for turns they own — the
-       * exact waiting the batch was meant to remove. The bucket is not
-       * sliding, so two full batches handed out back to back land in the same
-       * window; the allowance covers that case as well.
-       *
-       * This is not the защита that matters here: a roll without an approved
-       * turn is refused above regardless. The limit only caps how fast the
-       * server can be made to write state.
-       */
-      if (!socketAllow("roll", MAX_TURNS_PER_APPROVAL * 3, 10_000)) {
-        log.warn("roll:request rejected: rate limit", { authPlayerId });
-        socket.emit("error", "Слишком частые броски. Подождите немного.");
-        return;
-      }
-      // The player is taken from the authenticated session: nobody can roll on
-      // behalf of somebody else any more.
-      const player = gameState.players.find((p) => p.id === authPlayerId);
-      if (player && rollLocks.has(player.id)) {
-        socket.emit("error", "Бросок уже обрабатывается.");
-        return;
-      }
-      if (!player) {
         /*
-         * Чаще всего сюда попадает администратор.
+         * Unconditional entry log.
          *
-         * Он входит под ADMIN_PLAYER_ID, но записи игрока с таким id в
-         * gameState.players нет — это учётная запись, а не фишка на поле.
-         * Обработчик молча возвращался: клиент ждал roll:result, который
-         * никогда не придёт, оверлей оставался на экране, а в журнале
-         * сервера не было ни строки. Снаружи — «нажал бросок, игра повисла».
-         *
-         * Теперь причина называется вслух. Играть админом можно, только
-         * заведя ему обычного игрока: фишка, позиция и приз — свойства
-         * игрока, а не роли.
+         * Two rounds of diagnosis were spent on a log that showed no roll at
+         * all, which left the question open: did the click never reach the
+         * server, or did the handler bail out on one of its five silent
+         * returns? One line here separates those cases immediately.
          */
-        log.warn("roll:request from a session with no player record", {
+        log.info("roll:request received", {
           authPlayerId,
           role: socket.data.role,
+          turnStatus: gameState.turnStatus,
+          useItem: payload?.useItem,
         });
-        socket.emit(
-          "error",
-          "Эта учётная запись не участвует в игре. Администратору нужно " +
-            "зарегистрировать себя как игрока, чтобы бросать кубик."
-        );
-        return;
-      }
 
-      if (player.pendingDropBox || (player.pendingEncounter && !player.pendingEncounter.resolved)) {
-        socket.emit("error", "Сначала завершите текущее событие.");
-        return;
-      }
-      const isAdminOrTest = player.role === "admin";
-      /*
-       * An approval is valid while BOTH hold: the window has not expired and
-       * the batch still has unspent rolls. State saved before batches exist
-       * has no counter at all — an open window there means exactly one roll,
-       * which is what it used to mean.
-       */
-      const turnsLeft = turnsLeftFor(player);
-      const isApproved = turnsLeft > 0;
-
-      if (!isApproved && !isAdminOrTest) {
-        log.warn("roll:request rejected: turn not approved", {
-          player: player.name,
-          turnApprovedUntil: player.turnApprovedUntil,
-          turnsLeft,
-        });
-        socket.emit("error", "Сейчас не ваш ход! Запросите одобрение у администратора.");
-        return;
-      }
-
-      /*
-       * Prize control, batch-aware.
-       *
-       * An unredeemed prize still blocks the next *approval* — that rule is
-       * enforced in approveTurn(). Inside an already approved batch it must
-       * not slam the door: the player paid for those rolls and would be left
-       * with a counter they cannot spend. So a prize won during the batch is
-       * carried to its end and only blocks the next approval.
-       *
-       * A prize that predates the current approval is a different matter: it
-       * means the batch was opened over an unredeemed prize (legacy state or
-       * a manual edit), and the original rule applies.
-       */
-      /*
-       * Когда открылась текущая пачка.
-       *
-       * Раньше запасным вариантом было «конец окна минус 12 часов». Окна
-       * больше нет, и вычислять из него нечего: у записи без явной отметки
-       * (сохранение прошлой версии) считаем пачку открытой только что — тогда
-       * приз, полученный до обновления, честно признаётся старым.
-       */
-      // Missing batch stamp must NOT mean "bonus is older than now" — that
-      // blocked every roll after any prize. Unknown start = treat as in-batch.
-      // Unredeemed shop prize no longer blocks an approved roll.
-
-      // Handle Skip Next Turn Penalty directly
-      if (player.skipNextTurn && !isAdminOrTest) {
-        player.skipNextTurn = false;
         /*
-         * The penalty eats ONE roll of the batch, not the batch itself.
-         * Zeroing the whole approval would silently confiscate turns the
-         * player had already been granted for several purchases.
+         * Rate limit sized for batches, not for a single roll.
+         *
+         * Five rolls per ten seconds was fine while every roll needed its own
+         * approval. A player holding ten approved turns hits that wall halfway
+         * through and is told "слишком частые броски" for turns they own — the
+         * exact waiting the batch was meant to remove. The bucket is not
+         * sliding, so two full batches handed out back to back land in the same
+         * window; the allowance covers that case as well.
+         *
+         * This is not the защита that matters here: a roll without an approved
+         * turn is refused above regardless. The limit only caps how fast the
+         * server can be made to write state.
          */
-        const left = Math.max(0, turnsLeft - 1);
-        player.turnsApproved = left;
-        if (left === 0) {
-          player.turnApprovedUntil = null;
-          player.turnBatchStartedAt = undefined;
-          player.turnRequested = false;
+        if (!socketAllow("roll", MAX_TURNS_PER_APPROVAL * 3, 10_000)) {
+          log.warn("roll:request rejected: rate limit", { authPlayerId });
+          socket.emit("error", "Слишком частые броски. Подождите немного.");
+          return;
+        }
+        // The player is taken from the authenticated session: nobody can roll on
+        // behalf of somebody else any more.
+        const player = gameState.players.find((p) => p.id === authPlayerId);
+        if (player && rollLocks.has(player.id)) {
+          log.warn("roll:request rejected: already processing", { authPlayerId });
+          socket.emit("error", "Бросок уже обрабатывается.");
+          return;
+        }
+        if (!player) {
+          /*
+           * Чаще всего сюда попадает администратор.
+           *
+           * Он входит под ADMIN_PLAYER_ID, но записи игрока с таким id в
+           * gameState.players нет — это учётная запись, а не фишка на поле.
+           * Обработчик молча возвращался: клиент ждал roll:result, который
+           * никогда не придёт, оверлей оставался на экране, а в журнале
+           * сервера не было ни строки. Снаружи — «нажал бросок, игра повисла».
+           *
+           * Теперь причина называется вслух. Играть админом можно, только
+           * заведя ему обычного игрока: фишка, позиция и приз — свойства
+           * игрока, а не роли.
+           */
+          log.warn("roll:request from a session with no player record", {
+            authPlayerId,
+            role: socket.data.role,
+          });
+          socket.emit(
+            "error",
+            "Эта учётная запись не участвует в игре. Администратору нужно " +
+              "зарегистрировать себя как игрока, чтобы бросать кубик."
+          );
+          return;
         }
 
-        addLog({
-          id: "skip_" + Date.now(),
-          message:
-            `⏳ Игрок ${shownName(player)} пропустил ход из-за системного сбоя!` +
-            (left > 0 ? ` Осталось ${left} ${pluralizeTurns(left)}.` : ""),
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-        recordPlayerMove(player, {
-          kind: "skip",
-          fromCell: player.cell,
-          toCell: player.cell,
-          steps: null,
-          note: "пропуск хода",
-        });
+        if (
+          player.pendingDropBox ||
+          (player.pendingEncounter && !player.pendingEncounter.resolved)
+        ) {
+          log.warn("roll:request rejected: pending interaction", { authPlayerId });
+          socket.emit("error", "Сначала завершите текущее событие.");
+          return;
+        }
+        const isAdminOrTest = player.role === "admin";
+        /*
+         * An approval is valid while BOTH hold: the window has not expired and
+         * the batch still has unspent rolls. State saved before batches exist
+         * has no counter at all — an open window there means exactly one roll,
+         * which is what it used to mean.
+         */
+        const turnsLeft = turnsLeftFor(player);
+        const isApproved = turnsLeft > 0;
 
-        // Штраф съел ход и мог закрыть пачку — отчёт по сыгранному не должен
-        // застрять из-за раннего выхода.
-        flushRollReport(player);
+        if (!isApproved && !isAdminOrTest) {
+          log.warn("roll:request rejected: turn not approved", {
+            player: player.name,
+            turnApprovedUntil: player.turnApprovedUntil,
+            turnsLeft,
+          });
+          socket.emit("error", "Сейчас не ваш ход! Запросите одобрение у администратора.");
+          return;
+        }
 
-        saveState();
-        broadcastState();
-        return;
-      }
+        /*
+         * Prize control, batch-aware.
+         *
+         * An unredeemed prize still blocks the next *approval* — that rule is
+         * enforced in approveTurn(). Inside an already approved batch it must
+         * not slam the door: the player paid for those rolls and would be left
+         * with a counter they cannot spend. So a prize won during the batch is
+         * carried to its end and only blocks the next approval.
+         *
+         * A prize that predates the current approval is a different matter: it
+         * means the batch was opened over an unredeemed prize (legacy state or
+         * a manual edit), and the original rule applies.
+         */
+        /*
+         * Когда открылась текущая пачка.
+         *
+         * Раньше запасным вариантом было «конец окна минус 12 часов». Окна
+         * больше нет, и вычислять из него нечего: у записи без явной отметки
+         * (сохранение прошлой версии) считаем пачку открытой только что — тогда
+         * приз, полученный до обновления, честно признаётся старым.
+         */
+        // Missing batch stamp must NOT mean "bonus is older than now" — that
+        // blocked every roll after any prize. Unknown start = treat as in-batch.
+        // Unredeemed shop prize no longer blocks an approved roll.
 
-      rollLocks.add(player.id);
-      try {
-      // Set currentPlayerId and turnStatus for backward compatibility
-      gameState.currentPlayerId = player.id;
-      gameState.turnStatus = "waiting_roll";
+        // Handle Skip Next Turn Penalty directly
+        if (player.skipNextTurn && !isAdminOrTest) {
+          player.skipNextTurn = false;
+          /*
+           * The penalty eats ONE roll of the batch, not the batch itself.
+           * Zeroing the whole approval would silently confiscate turns the
+           * player had already been granted for several purchases.
+           */
+          const left = Math.max(0, turnsLeft - 1);
+          player.turnsApproved = left;
+          if (left === 0) {
+            player.turnApprovedUntil = null;
+            player.turnBatchStartedAt = undefined;
+            player.turnRequested = false;
+          }
 
-      // Ход — тоже присутствие: игрок мог не открывать доску подолгу, но
-      // играть. Без этой отметки его фишка исчезла бы прямо во время партии.
-      player.lastSeenAt = Date.now();
-
-      // Ensure player has inventory initialized
-      if (!Array.isArray(player.inventory)) {
-        player.inventory = [];
-      }
-
-      let steps: number;
-      let shieldActive = false;
-      let magnetActive = false;
-      const requestedItem = payload?.useItem;
-
-      if (requestedItem === "loaded_dice") {
-        const idx = player.inventory.indexOf("loaded_dice");
-        if (idx >= 0) {
-          player.inventory.splice(idx, 1);
-          steps = crypto.randomInt(5, 7); // 5 or 6
           addLog({
-            id: "item_" + Date.now(),
-            message: `🎲 ${shownName(player)} применил [Заряженный кубик]!`,
+            id: "skip_" + Date.now(),
+            message:
+              `⏳ Игрок ${shownName(player)} пропустил ход из-за системного сбоя!` +
+              (left > 0 ? ` Осталось ${left} ${pluralizeTurns(left)}.` : ""),
             timestamp: new Date().toLocaleTimeString(),
             type: "system",
           });
-        } else {
-          steps = crypto.randomInt(1, 7);
-        }
-      } else if (requestedItem === "shield") {
-        const idx = player.inventory.indexOf("shield");
-        if (idx >= 0) {
-          // Charge is spent only if a trap is actually blocked (see below).
-          shieldActive = true;
-        }
-        steps = crypto.randomInt(1, 7);
-      } else if (requestedItem === "magnet") {
-        const idx = player.inventory.indexOf("magnet");
-        if (idx >= 0) {
-          magnetActive = true;
-        }
-        steps = crypto.randomInt(1, 7);
-      } else {
-        steps = crypto.randomInt(1, 7);
-      }
-
-      player.lastRoll = steps;
-
-      // Tell the roller which face to render before the state broadcast.
-      socket.emit("roll:result", { steps });
-
-      // Клетка, с которой игрок пошёл: нужна отчёту администратора и
-      // затирается следующей же строкой.
-      if (Number(player.cell) >= 64) {
-        addLog({
-          id: "lap_unwrap_" + Date.now(),
-          message: `🔁 ${shownName(player)} снимается с Ядра (64) на старт нового круга.`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-      }
-      player.cell = startCellForMove(player.cell);
-      const fromCell = player.cell;
-
-      // Movement and prize rules live in src/game/rules.ts (pure + unit-tested).
-      const feverActive = !!player.feverMode;
-      const outcome = resolveMove(player, steps, gameState.cells, {
-        shieldActive,
-        magnetActive,
-        feverActive,
-      });
-      player.cell = outcome.finalCell;
-      const bonusText = outcome.effectText;
-      const extraRoll = outcome.extraRoll;
-      const cell = outcome.cell;
-
-      if (shieldActive && outcome.shieldBlocked) {
-        const idx = player.inventory.indexOf("shield");
-        if (idx >= 0) player.inventory.splice(idx, 1);
-        addLog({
-          id: "item_" + Date.now(),
-          message: `🛡️ ${shownName(player)} — Файрвол поглотил штраф.`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-      }
-      if (magnetActive && outcome.magnetPulled) {
-        const idx = player.inventory.indexOf("magnet");
-        if (idx >= 0) player.inventory.splice(idx, 1);
-        addLog({
-          id: "item_m_" + Date.now(),
-          message: `🧲 ${shownName(player)} — магнит дотянул фишку до приза.`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-      }
-
-      // Обработка «Стрика удачи» (Кибер-серия / Fever Mode)
-      const isTrap =
-        outcome.cell &&
-        (outcome.cell.type === CellType.PENALTY || outcome.cell.type === CellType.SNAKE);
-
-      if (isTrap && !outcome.shieldBlocked) {
-        player.streak = 0;
-        player.feverMode = false;
-      } else {
-        if (feverActive) {
-          // Супер-бонус серии успешно реализован на этом ходе!
-          player.feverMode = false;
-          player.streak = 1;
-          addLog({
-            id: "fever_used_" + Date.now(),
-            message: `🔥 Режим FEVER реализован! ${shownName(player)} совершил рывок с удвоенной наградой и бесплатным экстра-броском!`,
-            timestamp: new Date().toLocaleTimeString(),
-            type: "system",
+          recordPlayerMove(player, {
+            kind: "skip",
+            fromCell: player.cell,
+            toCell: player.cell,
+            steps: null,
+            note: "пропуск хода",
           });
-        } else {
-          player.streak = (player.streak || 0) + 1;
-          if (player.streak >= 3) {
-            player.feverMode = true;
+
+          // Штраф съел ход и мог закрыть пачку — отчёт по сыгранному не должен
+          // застрять из-за раннего выхода.
+          flushRollReport(player);
+
+          saveState();
+          broadcastState();
+          return;
+        }
+
+        rollLocks.add(player.id);
+        try {
+          // Set currentPlayerId and turnStatus for backward compatibility
+          gameState.currentPlayerId = player.id;
+          gameState.turnStatus = "waiting_roll";
+
+          // Ход — тоже присутствие: игрок мог не открывать доску подолгу, но
+          // играть. Без этой отметки его фишка исчезла бы прямо во время партии.
+          player.lastSeenAt = Date.now();
+
+          // Ensure player has inventory initialized
+          if (!Array.isArray(player.inventory)) {
+            player.inventory = [];
+          }
+
+          let steps: number;
+          let shieldActive = false;
+          let magnetActive = false;
+          const requestedItem = payload?.useItem;
+
+          if (requestedItem === "loaded_dice") {
+            const idx = player.inventory.indexOf("loaded_dice");
+            if (idx >= 0) {
+              player.inventory.splice(idx, 1);
+              steps = crypto.randomInt(5, 7); // 5 or 6
+              addLog({
+                id: "item_" + Date.now(),
+                message: `🎲 ${shownName(player)} применил [Заряженный кубик]!`,
+                timestamp: new Date().toLocaleTimeString(),
+                type: "system",
+              });
+            } else {
+              steps = crypto.randomInt(1, 7);
+            }
+          } else if (requestedItem === "shield") {
+            const idx = player.inventory.indexOf("shield");
+            if (idx >= 0) {
+              // Charge is spent only if a trap is actually blocked (see below).
+              shieldActive = true;
+            }
+            steps = crypto.randomInt(1, 7);
+          } else if (requestedItem === "magnet") {
+            const idx = player.inventory.indexOf("magnet");
+            if (idx >= 0) {
+              magnetActive = true;
+            }
+            steps = crypto.randomInt(1, 7);
+          } else {
+            steps = crypto.randomInt(1, 7);
+          }
+
+          player.lastRoll = steps;
+
+          // Tell the roller which face to render before the state broadcast.
+          socket.emit("roll:result", { steps });
+
+          // Клетка, с которой игрок пошёл: нужна отчёту администратора и
+          // затирается следующей же строкой.
+          if (Number(player.cell) >= 64) {
             addLog({
-              id: "fever_act_" + Date.now(),
-              message: `🔥 КИБЕР-СЕРИЯ! ${shownName(player)} совершил 3 успешных хода подряд и активировал FEVER MODE! Фишка сияет золотой неонаурой, следующий ход удвоит приз и подарит экстра-бросок!`,
+              id: "lap_unwrap_" + Date.now(),
+              message: `🔁 ${shownName(player)} снимается с Ядра (64) на старт нового круга.`,
               timestamp: new Date().toLocaleTimeString(),
               type: "system",
             });
+          }
+          player.cell = startCellForMove(player.cell);
+          const fromCell = player.cell;
+
+          // Movement and prize rules live in src/game/rules.ts (pure + unit-tested).
+          const feverActive = !!player.feverMode;
+          const outcome = resolveMove(player, steps, gameState.cells, {
+            shieldActive,
+            magnetActive,
+            feverActive,
+          });
+          player.cell = outcome.finalCell;
+          const bonusText = outcome.effectText;
+          const extraRoll = outcome.extraRoll;
+          const cell = outcome.cell;
+
+          if (shieldActive && outcome.shieldBlocked) {
+            const idx = player.inventory.indexOf("shield");
+            if (idx >= 0) player.inventory.splice(idx, 1);
+            addLog({
+              id: "item_" + Date.now(),
+              message: `🛡️ ${shownName(player)} — Файрвол поглотил штраф.`,
+              timestamp: new Date().toLocaleTimeString(),
+              type: "system",
+            });
+          }
+          if (magnetActive && outcome.magnetPulled) {
+            const idx = player.inventory.indexOf("magnet");
+            if (idx >= 0) player.inventory.splice(idx, 1);
+            addLog({
+              id: "item_m_" + Date.now(),
+              message: `🧲 ${shownName(player)} — магнит дотянул фишку до приза.`,
+              timestamp: new Date().toLocaleTimeString(),
+              type: "system",
+            });
+          }
+
+          // Обработка «Стрика удачи» (Кибер-серия / Fever Mode)
+          const isTrap =
+            outcome.cell &&
+            (outcome.cell.type === CellType.PENALTY || outcome.cell.type === CellType.SNAKE);
+
+          if (isTrap && !outcome.shieldBlocked) {
+            player.streak = 0;
+            player.feverMode = false;
+          } else {
+            if (feverActive) {
+              // Супер-бонус серии успешно реализован на этом ходе!
+              player.feverMode = false;
+              player.streak = 1;
+              addLog({
+                id: "fever_used_" + Date.now(),
+                message: `🔥 Режим FEVER реализован! ${shownName(player)} совершил рывок с удвоенной наградой и бесплатным экстра-броском!`,
+                timestamp: new Date().toLocaleTimeString(),
+                type: "system",
+              });
+            } else {
+              player.streak = (player.streak || 0) + 1;
+              if (player.streak >= 3) {
+                player.feverMode = true;
+                addLog({
+                  id: "fever_act_" + Date.now(),
+                  message: `🔥 КИБЕР-СЕРИЯ! ${shownName(player)} совершил 3 успешных хода подряд и активировал FEVER MODE! Фишка сияет золотой неонаурой, следующий ход удвоит приз и подарит экстра-бросок!`,
+                  timestamp: new Date().toLocaleTimeString(),
+                  type: "system",
+                });
+                socket.emit("toast:achievement", {
+                  title: "FEVER MODE",
+                  message: `🔥 ${shownName(player)} активировал режим FEVER (3 победы подряд)!`,
+                  icon: "🔥",
+                  type: "milestone",
+                });
+              }
+            }
+          }
+
+          // Попадание на клетку Кибер-дропа
+          if (outcome.isDropBox) {
+            const options = generateDropBoxOptions();
+            player.pendingDropBox = {
+              cellId: isDropBoxCell(outcome.landedCell) ? outcome.landedCell : outcome.finalCell,
+              options,
+            };
+            socket.emit("dropbox:available", {
+              cellId: player.pendingDropBox.cellId,
+              options: [],
+            });
+          } else {
+            attachRpgAndMaybeEncounter(socket, player, player.cell);
+          }
+
+          /*
+           * Заготовка строки отчёта.
+           *
+           * Приз проставляется ниже, там же где выдаётся игроку: правила
+           * возвращают awardedBonus, но сервер решает, записать его или нет, и
+           * расходиться эти два решения не должны.
+           */
+          const report: RollRecord = {
+            steps,
+            fromCell,
+            landedCell: outcome.landedCell,
+            finalCell: outcome.finalCell,
+            cell,
+            // Клетка, где фишка встала после эффекта: телепорт может поставить её
+            // на призовую, хотя приз даёт та, куда привёл кубик.
+            destinationCell: gameState.cells.find((c) => c.id === outcome.finalCell),
+            extraRoll,
+            awardedBonus: null,
+            isDropBox:
+              outcome.isDropBox ||
+              isDropBoxCell(outcome.landedCell) ||
+              isDropBoxCell(outcome.finalCell),
+          };
+
+          const publicRollMessage = `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.`;
+          addLog({
+            id: "roll_" + Date.now(),
+            message: publicRollMessage + (bonusText ? " " + bonusText : ""),
+            publicRollMessage,
+            timestamp: new Date().toLocaleTimeString(),
+            type: "roll",
+          });
+          recordPlayerMove(player, {
+            kind: "roll",
+            fromCell,
+            toCell: player.cell,
+            steps,
+            note: bonusText || "",
+          });
+
+          // Trigger milestone toasts
+          if (isMilestone(player.cell)) {
             socket.emit("toast:achievement", {
-              title: "FEVER MODE",
-              message: `🔥 ${shownName(player)} активировал режим FEVER (3 победы подряд)!`,
-              icon: "🔥",
+              title: "СИСТЕМНЫЙ УЗЕЛ",
+              message: `${shownName(player)} достиг сектора ${player.cell}!`,
+              icon: "⭐",
               type: "milestone",
             });
           }
-        }
-      }
 
-      // Попадание на клетку Кибер-дропа
-      if (outcome.isDropBox) {
-        const options = generateDropBoxOptions();
-        player.pendingDropBox = {
-          cellId: isDropBoxCell(outcome.landedCell) ? outcome.landedCell : outcome.finalCell,
-          options,
-        };
-        socket.emit("dropbox:available", {
-          cellId: player.pendingDropBox.cellId,
-          options: [],
-        });
-      } else {
-        attachRpgAndMaybeEncounter(socket, player, player.cell);
-      }
+          // Check if finished or landed on prize.
+          // Mega is granted only when this roll actually crossed the finish
+          // (outcome.finished). A token already sitting on 64 wraps to 0 in
+          // resolveMove and must not farm the grand prize again.
+          if (player.cell >= 64 && outcome.finished) {
+            player.cell = 64;
+            const bonusName = "МЕГА-КРИСТАЛЛ";
+            const incoming = {
+              name: bonusName,
+              extra: "МЕГА-КРИСТАЛЛ",
+              description: "Главный приз: МЕГА-КРИСТАЛЛ",
+              value: 13800,
+              cellId: 64,
+              receivedAt: Date.now(),
+            };
+            const applied = applyShopPrize(player, incoming);
 
-      /*
-       * Заготовка строки отчёта.
-       *
-       * Приз проставляется ниже, там же где выдаётся игроку: правила
-       * возвращают awardedBonus, но сервер решает, записать его или нет, и
-       * расходиться эти два решения не должны.
-       */
-      const report: RollRecord = {
-        steps,
-        fromCell,
-        landedCell: outcome.landedCell,
-        finalCell: outcome.finalCell,
-        cell,
-        // Клетка, где фишка встала после эффекта: телепорт может поставить её
-        // на призовую, хотя приз даёт та, куда привёл кубик.
-        destinationCell: gameState.cells.find((c) => c.id === outcome.finalCell),
-        extraRoll,
-        awardedBonus: null,
-        isDropBox: outcome.isDropBox || isDropBoxCell(outcome.landedCell) || isDropBoxCell(outcome.finalCell),
-      };
+            report.finished = true;
+            report.awardedBonus = player.activeBonus;
+            report.replacedBonus = applied.tookIncoming ? applied.previous : incoming;
 
-      addLog({
-        id: "roll_" + Date.now(),
-        message: `🎲 ${shownName(player)} выбросил ${steps} и переместился на клетку ${player.cell}.${bonusText ? " " + bonusText : ""}`,
-        timestamp: new Date().toLocaleTimeString(),
-        type: "roll",
-      });
-      recordPlayerMove(player, {
-        kind: "roll",
-        fromCell,
-        toCell: player.cell,
-        steps,
-        note: bonusText || "",
-      });
+            player.lapsCompleted = (player.lapsCompleted || 0) + 1;
+            // Примечание: "Ключ ядра" больше не заносится в prizeLog как товарный приз магазина,
+            // чтобы не дублировать главный приз (МЕГА-КРИСТАЛЛ).
+            // Ключ Ядра является почетной ачивкой, которая отображается в кабинете (вкладка "Награды")
+            // и при подтверждении выдачи награждается красивой медалькой рядом с именем игрока.
+            // Фишка остаётся на клетке 64 (Ядро Сети) до следующего хода или одобрения,
+            // после чего снимается на клетку 0 с записью lap_unwrap.
 
-      // Trigger milestone toasts
-      if (isMilestone(player.cell)) {
-        socket.emit("toast:achievement", {
-          title: "СИСТЕМНЫЙ УЗЕЛ",
-          message: `${shownName(player)} достиг сектора ${player.cell}!`,
-          icon: "⭐",
-          type: "milestone",
-        });
-      }
+            addLog({
+              id: "win_" + Date.now(),
+              message: `🏆 ЯДРО СЕТИ. ${shownName(player)} закрыл круг ${player.lapsCompleted}. Приз: ${bonusName}. Можно начать новый круг — фишка на старт, девайсы остаются.`,
+              timestamp: new Date().toLocaleTimeString(),
+              type: "system",
+            });
 
-      // Check if finished or landed on prize.
-      // Mega is granted only when this roll actually crossed the finish
-      // (outcome.finished). A token already sitting on 64 wraps to 0 in
-      // resolveMove and must not farm the grand prize again.
-      if (player.cell >= 64 && outcome.finished) {
-        player.cell = 64;
-        const bonusName = "МЕГА-КРИСТАЛЛ";
-        const incoming = {
-          name: bonusName,
-          extra: "МЕГА-КРИСТАЛЛ",
-          description: "Главный приз: МЕГА-КРИСТАЛЛ",
-          value: 13800,
-          cellId: 64,
-          receivedAt: Date.now(),
-        };
-        const applied = applyShopPrize(player, incoming);
-        const hadOldBonus = !!applied.previous;
+            socket.emit("event:trigger", {
+              title: "ЯДРО СЕТИ",
+              description: `${shownName(player)} прошёл поле (круг ${player.lapsCompleted}). Главный приз в кабинете. Новый круг: фишка на клетку 0, щиты и кубики остаются.`,
+              playerName: shownName(player),
+              type: "win",
+              playerId: player.id,
+            });
 
-        report.finished = true;
-        report.awardedBonus = player.activeBonus;
-        report.replacedBonus = applied.tookIncoming ? applied.previous : incoming;
+            socket.emit("toast:achievement", {
+              title: "ПОЛНЫЙ ЦИКЛ",
+              message: `${shownName(player)} завершил круг!`,
+              icon: "🏆",
+              type: "lap",
+            });
 
-        player.lapsCompleted = (player.lapsCompleted || 0) + 1;
-        // Примечание: "Ключ ядра" больше не заносится в prizeLog как товарный приз магазина,
-        // чтобы не дублировать главный приз (МЕГА-КРИСТАЛЛ).
-        // Ключ Ядра является почетной ачивкой, которая отображается в кабинете (вкладка "Награды")
-        // и при подтверждении выдачи награждается красивой медалькой рядом с именем игрока.
-        // Фишка остаётся на клетке 64 (Ядро Сети) до следующего хода или одобрения,
-        // после чего снимается на клетку 0 с записью lap_unwrap.
+            /*
+             * Только администратору, не в общий чат.
+             *
+             * Игрок не должен узнавать о чужих призах и победах: это его личное
+             * дело с магазином. Раньше сообщение уходило в группу, где сидят все
+             * участники сразу.
+             */
+            const winMsg = `🏆 <b>КИБЕР-ПОБЕДИТЕЛЬ!</b> Игрок <b>${escapeHtml(player.name)}</b> дошел до финала и забрал главный приз: ${escapeHtml(bonusName)}!`;
+            void sendTelegramMessageToAdmin(winMsg);
+            if (player.telegramId || player.name) {
+              sendTelegramMessage(
+                player.telegramId || player.name,
+                `🏆 <b>ПОБЕДА!</b> Вы дошли до финала и забрали главный приз: МЕГА-КРИСТАЛЛ!`
+              );
+            }
+          } else if (player.cell >= 64) {
+            player.cell = 0;
+          } else if (
+            bonusText &&
+            cell &&
+            cell.type !== CellType.NORMAL &&
+            cell.type !== CellType.START &&
+            cell.type !== CellType.FINISH
+          ) {
+            socket.emit("event:trigger", {
+              title: cell.name,
+              description: bonusText,
+              playerName: shownName(player),
+              type: cell.type,
+              playerId: player.id,
+            });
 
-        addLog({
-          id: "win_" + Date.now(),
-          message: `🏆 ЯДРО СЕТИ. ${shownName(player)} закрыл круг ${player.lapsCompleted}. Приз: ${bonusName}. Можно начать новый круг — фишка на старт, девайсы остаются.`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
+            socket.emit("toast:achievement", {
+              title: "ОБНАРУЖЕН АРТЕФАКТ",
+              message: `${shownName(player)} нашел ${cell.name}!`,
+              icon: "⚡",
+              type: "special",
+            });
 
-        socket.emit("event:trigger", {
-          title: "ЯДРО СЕТИ",
-          description: `${shownName(player)} прошёл поле (круг ${player.lapsCompleted}). Главный приз в кабинете. Новый круг: фишка на клетку 0, щиты и кубики остаются.`,
-          playerName: shownName(player),
-          type: "win",
-          playerId: player.id,
-        });
+            if (cell.type === CellType.FLASK || cell.type === CellType.BITCOIN) {
+              const incoming = outcome.awardedBonus!;
+              const bonusName = incoming.extra || incoming.name;
+              const applied = applyShopPrize(player, incoming);
+              const hadOldBonus = !!applied.previous;
 
-        socket.emit("toast:achievement", {
-          title: "ПОЛНЫЙ ЦИКЛ",
-          message: `${shownName(player)} завершил круг!`,
-          icon: "🏆",
-          type: "lap",
-        });
+              report.awardedBonus = player.activeBonus;
+              report.replacedBonus = applied.tookIncoming ? applied.previous : incoming;
 
-        /*
-         * Только администратору, не в общий чат.
-         *
-         * Игрок не должен узнавать о чужих призах и победах: это его личное
-         * дело с магазином. Раньше сообщение уходило в группу, где сидят все
-         * участники сразу.
-         */
-        const winMsg = `🏆 <b>КИБЕР-ПОБЕДИТЕЛЬ!</b> Игрок <b>${escapeHtml(player.name)}</b> дошел до финала и забрал главный приз: ${escapeHtml(bonusName)}!`;
-        void sendTelegramMessageToAdmin(winMsg);
-        if (player.telegramId || player.name) {
-          sendTelegramMessage(
-            player.telegramId || player.name,
-            `🏆 <b>ПОБЕДА!</b> Вы дошли до финала и забрали главный приз: МЕГА-КРИСТАЛЛ!`
-          );
-        }
-      } else if (player.cell >= 64) {
-        player.cell = 0;
-      } else if (
-        bonusText &&
-        cell &&
-        cell.type !== CellType.NORMAL &&
-        cell.type !== CellType.START &&
-        cell.type !== CellType.FINISH
-      ) {
-        socket.emit("event:trigger", {
-          title: cell.name,
-          description: bonusText,
-          playerName: shownName(player),
-          type: cell.type,
-          playerId: player.id,
-        });
+              // Выдача приза — дело администратора, остальным игрокам знать
+              // о чужой награде незачем.
+              const prizeMsg = `🎉 Игрок <b>${escapeHtml(player.name)}</b> получил награду: ${escapeHtml(bonusName)}!${hadOldBonus ? " <i>(Предыдущий бонус заменен, призы не суммируются)</i>" : ""}`;
+              void sendTelegramMessageToAdmin(prizeMsg);
+              if (player.telegramId || player.name) {
+                sendTelegramMessage(
+                  player.telegramId || player.name,
+                  `Поздравляем! Вы получили награду: <b>${escapeHtml(bonusName)}</b>!\n<i>${escapeHtml(cell.description)}</i>`
+                );
+              }
 
-        socket.emit("toast:achievement", {
-          title: "ОБНАРУЖЕН АРТЕФАКТ",
-          message: `${shownName(player)} нашел ${cell.name}!`,
-          icon: "⚡",
-          type: "special",
-        });
+              addLog({
+                id: "bonus_grant_" + Date.now(),
+                message: `🎁 Игрок ${shownName(player)} получил призовой бонус: "${bonusName}".${hadOldBonus ? " В пачке сохраняется только самый ценный приз." : ""} Новая пачка доступна после выдачи и списания приза.`,
+                timestamp: new Date().toLocaleTimeString(),
+                type: "system",
+              });
+            }
+          }
 
-        if (cell.type === CellType.FLASK || cell.type === CellType.BITCOIN) {
-          const incoming = outcome.awardedBonus!;
-          const bonusName = incoming.extra || incoming.name;
-          const applied = applyShopPrize(player, incoming);
-          const hadOldBonus = !!applied.previous;
+          /*
+           * Spend one roll of the batch.
+           *
+           * A "+1 ХОД" cell adds a roll instead of merely renewing the window, so
+           * an extra roll earned in the middle of a batch no longer swallows the
+           * turns that were approved after it.
+           */
+          const spent = Math.max(0, turnsLeft - 1);
+          const remainingTurns = extraRoll ? spent + 1 : spent;
+          player.turnsApproved = remainingTurns;
 
-          report.awardedBonus = player.activeBonus;
-          report.replacedBonus = applied.tookIncoming ? applied.previous : incoming;
+          if (extraRoll) {
+            // Счётчик уже увеличен выше; дату держим в будущем ради старого APK.
+            player.turnApprovedUntil = Date.now() + LEGACY_WINDOW_MS;
+            addLog({
+              id: "extra_" + Date.now(),
+              message: `⚡ Игрок ${shownName(player)} делает дополнительный бросок!`,
+              timestamp: new Date().toLocaleTimeString(),
+              type: "system",
+            });
 
-          // Выдача приза — дело администратора, остальным игрокам знать
-          // о чужой награде незачем.
-          const prizeMsg = `🎉 Игрок <b>${escapeHtml(player.name)}</b> получил награду: ${escapeHtml(bonusName)}!${hadOldBonus ? " <i>(Предыдущий бонус заменен, призы не суммируются)</i>" : ""}`;
-          void sendTelegramMessageToAdmin(prizeMsg);
+            if (player.telegramId || player.name) {
+              sendTelegramMessage(
+                player.telegramId || player.name,
+                `⚡ <b>ДОПОЛНИТЕЛЬНЫЙ ХОД!</b>\nВы получили право на дополнительный бросок кубика.`
+              );
+            }
+          } else if (remainingTurns === 0) {
+            player.turnApprovedUntil = null;
+            player.turnBatchStartedAt = undefined;
+            player.turnRequested = false;
+          } else {
+            // Batch continues: the player rolls again without asking anybody.
+            addLog({
+              id: "batch_" + Date.now(),
+              message: `🎯 У игрока ${shownName(player)} осталось ${remainingTurns} ${pluralizeTurns(remainingTurns)} без нового одобрения.`,
+              timestamp: new Date().toLocaleTimeString(),
+              type: "system",
+            });
+          }
+
+          /*
+           * turnStatus follows the batch — but it is a GLOBAL flag, so it must
+           * describe every player, not just this one.
+           *
+           * The roll button checks turnStatus alongside the player's own
+           * approval. Setting it to "idle" merely because this player finished
+           * would lock out anybody else holding a live approval, so the flag
+           * stays open while at least one player still has turns left.
+           */
+          gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
+          if (remainingTurns === 0 && gameState.currentPlayerId === player.id) {
+            const next = gameState.players.find((p) => p.id !== player.id && hasOpenTurn(p));
+            if (next) gameState.currentPlayerId = next.id;
+          }
+
+          /*
+           * Результат хода — САМОМУ ИГРОКУ, всегда.
+           *
+           * Раньше `event:trigger` уходил только из веток «попал на особую
+           * клетку». Обычная клетка не давала игроку никакого ответа: фишка
+           * молча переезжала, и человек, только что бросивший кубик, не понимал,
+           * сработало ли вообще. Молчание читается как сбой, а не как «пусто».
+           *
+           * Шлём адресно, в персональную комнату игрока: результат чужого броска
+           * никого не касается, а раскрывать чужие призы нельзя.
+           */
+          const outcomeMsg = buildTurnOutcome({
+            steps,
+            fromCell,
+            landedCell: outcome.landedCell,
+            finalCell: player.cell,
+            cell: report.destinationCell || cell,
+            awardedBonus: report.awardedBonus,
+            replacedBonus: report.replacedBonus,
+            extraRoll,
+            finished: report.finished,
+            turnsRemaining: player.turnsApproved ?? 0,
+          });
+
+          io.to(`player:${player.id}`).emit("turn:outcome", {
+            ...outcomeMsg,
+            playerId: player.id,
+          });
+
+          // Дубль в бот: игрок мог закрыть приложение сразу после броска, и тогда
+          // сообщение в Telegram — единственный след того, что произошло.
           if (player.telegramId || player.name) {
-            sendTelegramMessage(
+            void sendTelegramMessage(
               player.telegramId || player.name,
-              `Поздравляем! Вы получили награду: <b>${escapeHtml(bonusName)}</b>!\n<i>${escapeHtml(cell.description)}</i>`
+              formatTurnOutcomeForTelegram(outcomeMsg)
             );
           }
 
-          addLog({
-            id: "bonus_grant_" + Date.now(),
-            message: `🎁 Игрок ${shownName(player)} получил призовой бонус: "${bonusName}".${hadOldBonus ? " В пачке сохраняется только самый ценный приз." : ""} Новая пачка доступна после выдачи и списания приза.`,
-            timestamp: new Date().toLocaleTimeString(),
-            type: "system",
-          });
+          /*
+           * Отчёт администратору.
+           *
+           * Записывается после того, как посчитан остаток пачки: flush решает по
+           * нему, отправлять сводку сейчас или ждать следующего броска.
+           */
+          recordRoll(player.id, report);
+          flushRollReport(player);
+
+          saveState();
+          broadcastSlices("players", "logs", "meta");
+        } finally {
+          rollLocks.delete(player.id);
         }
-      }
-
-      /*
-       * Spend one roll of the batch.
-       *
-       * A "+1 ХОД" cell adds a roll instead of merely renewing the window, so
-       * an extra roll earned in the middle of a batch no longer swallows the
-       * turns that were approved after it.
-       */
-      const spent = Math.max(0, turnsLeft - 1);
-      const remainingTurns = extraRoll ? spent + 1 : spent;
-      player.turnsApproved = remainingTurns;
-
-      if (extraRoll) {
-        // Счётчик уже увеличен выше; дату держим в будущем ради старого APK.
-        player.turnApprovedUntil = Date.now() + LEGACY_WINDOW_MS;
-        addLog({
-          id: "extra_" + Date.now(),
-          message: `⚡ Игрок ${shownName(player)} делает дополнительный бросок!`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-
-        if (player.telegramId || player.name) {
-          sendTelegramMessage(
-            player.telegramId || player.name,
-            `⚡ <b>ДОПОЛНИТЕЛЬНЫЙ ХОД!</b>\nВы получили право на дополнительный бросок кубика.`
-          );
-        }
-      } else if (remainingTurns === 0) {
-        player.turnApprovedUntil = null;
-        player.turnBatchStartedAt = undefined;
-        player.turnRequested = false;
-      } else {
-        // Batch continues: the player rolls again without asking anybody.
-        addLog({
-          id: "batch_" + Date.now(),
-          message: `🎯 У игрока ${shownName(player)} осталось ${remainingTurns} ${pluralizeTurns(remainingTurns)} без нового одобрения.`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-      }
-
-      /*
-       * turnStatus follows the batch — but it is a GLOBAL flag, so it must
-       * describe every player, not just this one.
-       *
-       * The roll button checks turnStatus alongside the player's own
-       * approval. Setting it to "idle" merely because this player finished
-       * would lock out anybody else holding a live approval, so the flag
-       * stays open while at least one player still has turns left.
-       */
-      gameState.turnStatus = anyoneCanRoll() ? "waiting_roll" : "idle";
-      if (remainingTurns === 0 && gameState.currentPlayerId === player.id) {
-        const next = gameState.players.find((p) => p.id !== player.id && hasOpenTurn(p));
-        if (next) gameState.currentPlayerId = next.id;
-      }
-
-      /*
-       * Результат хода — САМОМУ ИГРОКУ, всегда.
-       *
-       * Раньше `event:trigger` уходил только из веток «попал на особую
-       * клетку». Обычная клетка не давала игроку никакого ответа: фишка
-       * молча переезжала, и человек, только что бросивший кубик, не понимал,
-       * сработало ли вообще. Молчание читается как сбой, а не как «пусто».
-       *
-       * Шлём адресно, в персональную комнату игрока: результат чужого броска
-       * никого не касается, а раскрывать чужие призы нельзя.
-       */
-      const outcomeMsg = buildTurnOutcome({
-        steps,
-        fromCell,
-        landedCell: outcome.landedCell,
-        finalCell: player.cell,
-        cell: report.destinationCell || cell,
-        awardedBonus: report.awardedBonus,
-        replacedBonus: report.replacedBonus,
-        extraRoll,
-        finished: report.finished,
-        turnsRemaining: player.turnsApproved ?? 0,
-      });
-
-      io.to(`player:${player.id}`).emit("turn:outcome", {
-        ...outcomeMsg,
-        playerId: player.id,
-      });
-
-      // Дубль в бот: игрок мог закрыть приложение сразу после броска, и тогда
-      // сообщение в Telegram — единственный след того, что произошло.
-      if (player.telegramId || player.name) {
-        void sendTelegramMessage(
-          player.telegramId || player.name,
-          formatTurnOutcomeForTelegram(outcomeMsg)
-        );
-      }
-
-      /*
-       * Отчёт администратору.
-       *
-       * Записывается после того, как посчитан остаток пачки: flush решает по
-       * нему, отправлять сводку сейчас или ждать следующего броска.
-       */
-      recordRoll(player.id, report);
-      flushRollReport(player);
-
-      saveState();
-      broadcastSlices("players", "logs", "meta");
-      } finally {
-        rollLocks.delete(player.id);
-      }
       } catch (err) {
         log.error("roll:request crashed", { error: String(err) });
         socket.emit("error", "Сбой броска. Попробуйте ещё раз.");
@@ -4185,40 +4208,58 @@ async function start() {
     // DropBox Pick Handler
     socket.on("dropbox:pick", (payload?: { boxIndex: number }) => {
       try {
-      const player = gameState.players.find((p) => p.id === authPlayerId);
-      if (!player || !player.pendingDropBox) return;
+        const player = gameState.players.find((p) => p.id === authPlayerId);
+        if (!player || !player.pendingDropBox) return;
 
-      const boxIndex = payload?.boxIndex;
-      if (typeof boxIndex !== "number" || !Number.isInteger(boxIndex) || boxIndex < 0 || boxIndex > 2) {
-        socket.emit("error", "Выберите один из трёх кейсов.");
-        return;
-      }
-      const options = player.pendingDropBox.options.length === 3 && player.pendingDropBox.options.every((o) => o.type === "promo")
-        ? player.pendingDropBox.options : generateDropBoxOptions();
-      const chosen = issueDropCoupon(options[boxIndex]);
-      const dropCell = player.pendingDropBox.cellId;
-      player.pendingDropBox = null;
-      player.prizeLog = player.prizeLog || [];
-      player.prizeLog.push({ at: Date.now(), name: chosen.title, extra: chosen.promoCode, cellId: dropCell, redeemed: false });
-      const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title} (${chosen.promoCode})!`;
-      void sendTelegramMessageToAdmin(`🎟️ Купон из кейса: ${escapeHtml(player.name)} · ${escapeHtml(chosen.title)} · ${escapeHtml(chosen.promoCode || "")}`);
+        const boxIndex = payload?.boxIndex;
+        if (
+          typeof boxIndex !== "number" ||
+          !Number.isInteger(boxIndex) ||
+          boxIndex < 0 ||
+          boxIndex > 2
+        ) {
+          socket.emit("error", "Выберите один из трёх кейсов.");
+          return;
+        }
+        const options =
+          player.pendingDropBox.options.length === 3 &&
+          player.pendingDropBox.options.every((o) => o.type === "promo")
+            ? player.pendingDropBox.options
+            : generateDropBoxOptions();
+        const chosen = issueDropCoupon(options[boxIndex]);
+        const dropCell = player.pendingDropBox.cellId;
+        player.pendingDropBox = null;
+        player.prizeLog = player.prizeLog || [];
+        player.prizeLog.push({
+          at: Date.now(),
+          name: chosen.title,
+          extra: chosen.promoCode,
+          cellId: dropCell,
+          redeemed: false,
+        });
+        const resultText = `📦 [Кибер-дроп] ${shownName(player)} открыл кейс: ${chosen.title} (${chosen.promoCode})!`;
+        void sendTelegramMessageToAdmin(
+          `🎟️ Купон из кейса: ${escapeHtml(player.name)} · ${escapeHtml(chosen.title)} · ${escapeHtml(chosen.promoCode || "")}`
+        );
 
-      addLog({
-        id: "drop_" + Date.now(),
-        message: resultText,
-        timestamp: new Date().toLocaleTimeString(),
-        type: "system",
-      });
+        addLog({
+          id: "drop_" + Date.now(),
+          message: resultText,
+          timestamp: new Date().toLocaleTimeString(),
+          type: "system",
+        });
 
-      socket.emit("dropbox:result", {
-        chosen,
-        allOptions: options.map((o, i) => i === boxIndex ? chosen : { ...o, promoCode: undefined }),
-      });
+        socket.emit("dropbox:result", {
+          chosen,
+          allOptions: options.map((o, i) =>
+            i === boxIndex ? chosen : { ...o, promoCode: undefined }
+          ),
+        });
 
-      attachRpgAndMaybeEncounter(socket, player, player.cell);
+        attachRpgAndMaybeEncounter(socket, player, player.cell);
 
-      saveState();
-      broadcastSlices("players", "logs");
+        saveState();
+        broadcastSlices("players", "logs");
       } catch (err) {
         log.error("dropbox:pick crashed", { error: String(err) });
         socket.emit("error", "Сбой кейса. Попробуйте ещё раз.");
@@ -4227,23 +4268,32 @@ async function start() {
 
     socket.on("encounter:choose", (payload?: { choiceId?: string }) => {
       try {
-      const player = gameState.players.find((p) => p.id === authPlayerId);
-      if (!player || !player.pendingEncounter || player.pendingEncounter.resolved) return;
-      const choiceId = payload?.choiceId;
-      const pending = player.pendingEncounter;
-      const valid = pending.type === "boss" ? choiceId === "fight" : pending.type === "quest" ? pending.quest?.choices.some((c) => c.id === choiceId) : typeof choiceId === "string" && ["intel", "stamp", "pardon", "leave"].includes(choiceId);
-      if (!valid || typeof choiceId !== "string") { socket.emit("error", "Недопустимый выбор события."); return; }
-      const session = resolveEncounterChoice(player, choiceId, cryptoDice);
-      player.pendingEncounter = session;
-      socket.emit("encounter:resolved", session);
-      addLog({
-        id: "rpg_" + Date.now(),
-        message: `⚔ ${shownName(player)}: ${session.resultMessage || "событие"}`,
-        timestamp: new Date().toLocaleTimeString(),
-        type: "system",
-      });
-      saveState();
-      broadcastSlices("players", "logs");
+        const player = gameState.players.find((p) => p.id === authPlayerId);
+        if (!player || !player.pendingEncounter || player.pendingEncounter.resolved) return;
+        const choiceId = payload?.choiceId;
+        const pending = player.pendingEncounter;
+        const valid =
+          pending.type === "boss"
+            ? choiceId === "fight"
+            : pending.type === "quest"
+              ? pending.quest?.choices.some((c) => c.id === choiceId)
+              : typeof choiceId === "string" &&
+                ["intel", "stamp", "pardon", "leave"].includes(choiceId);
+        if (!valid || typeof choiceId !== "string") {
+          socket.emit("error", "Недопустимый выбор события.");
+          return;
+        }
+        const session = resolveEncounterChoice(player, choiceId, cryptoDice);
+        player.pendingEncounter = session;
+        socket.emit("encounter:resolved", session);
+        addLog({
+          id: "rpg_" + Date.now(),
+          message: `⚔ ${shownName(player)}: ${session.resultMessage || "событие"}`,
+          timestamp: new Date().toLocaleTimeString(),
+          type: "system",
+        });
+        saveState();
+        broadcastSlices("players", "logs");
       } catch (err) {
         log.error("encounter:choose crashed", { error: String(err) });
         socket.emit("error", "Сбой события. Попробуйте ещё раз.");
@@ -4937,7 +4987,10 @@ async function start() {
         socket.emit("error", "Списать бонус может только администратор.");
         return;
       }
-      const payload = typeof raw === "object" && raw !== null ? (raw as { playerId?: string; coupon?: string }) : {};
+      const payload =
+        typeof raw === "object" && raw !== null
+          ? (raw as { playerId?: string; coupon?: string })
+          : {};
       const needle = String(typeof raw === "string" ? raw : payload.playerId || "");
       const coupon = typeof payload.coupon === "string" ? payload.coupon : undefined;
       const player = gameState.players.find(
@@ -4975,12 +5028,13 @@ async function start() {
 
     // Admin directly grants a cyber-gear item (Shield, Loaded Dice or Magnet) to a player
     socket.on("admin:grant_item", (pId: string, item: "shield" | "loaded_dice" | "magnet") => {
-      if (!isAdmin) { socket.emit("error", "Нет прав администратора."); return; }
+      if (!isAdmin) {
+        socket.emit("error", "Нет прав администратора.");
+        return;
+      }
       if (item !== "shield" && item !== "loaded_dice" && item !== "magnet") return;
       const needle = (pId || "").toLowerCase();
-      const player = gameState.players.find(
-        (p) => p.id === pId || p.name.toLowerCase() === needle
-      );
+      const player = gameState.players.find((p) => p.id === pId || p.name.toLowerCase() === needle);
       if (!player) return;
 
       if (!Array.isArray(player.inventory)) {
@@ -5023,7 +5077,10 @@ async function start() {
     socket.on(
       "admin:approve_player_turn",
       (pId: string, confirmBonusUse?: boolean, turns?: number) => {
-        if (!isAdmin) { socket.emit("error", "Нет прав администратора. Перезайдите кнопкой ИГРАТЬ в боте."); return; }
+        if (!isAdmin) {
+          socket.emit("error", "Нет прав администратора. Перезайдите кнопкой ИГРАТЬ в боте.");
+          return;
+        }
         const result = approveTurn(pId, { confirmBonusUse, turns });
         if (!result.ok && result.error) socket.emit("error", result.error);
       }
@@ -5031,7 +5088,10 @@ async function start() {
 
     // Admin rejects specific player turn
     socket.on("admin:reject_player_turn", (pId: string) => {
-      if (!isAdmin) { socket.emit("error", "Нет прав администратора."); return; }
+      if (!isAdmin) {
+        socket.emit("error", "Нет прав администратора.");
+        return;
+      }
       rejectTurn(pId);
     });
 
@@ -5210,7 +5270,11 @@ async function start() {
     const online = gameState.players.filter((p) => p.isOnline).length;
     const awaitingTurn = gameState.players.filter((p) => p.turnRequested).length;
     const withBonus = gameState.players.filter(
-      (p) => p.role === "player" && (p.activeBonus || (Array.isArray(p.prizeLog) && p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра")))
+      (p) =>
+        p.role === "player" &&
+        (p.activeBonus ||
+          (Array.isArray(p.prizeLog) &&
+            p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра")))
     ).length;
     const firestoreUp = firestore.getStatus() === "connected" ? 1 : 0;
 

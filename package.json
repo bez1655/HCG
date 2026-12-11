@@ -42,9 +42,9 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "socket.io": "^4.8.3",
-    "socket.io-client": "^4.8.3",
+    "socket.io-client": "^4.8.4",
     "socks-proxy-agent": "^10.1.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -64,17 +64,23 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "typescript-eslint": "^8.65.0",
-    "vite": "^6.2.3",
-    "vitest": "^3.2.4"
+    "vite": "^6.4.6",
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=22"
   },
   "overrides": {
-    "brace-expansion": "^5.0.9",
+    "brace-expansion": "^5.0.13",
     "uuid": "^11.1.0",
-    "fast-xml-parser": "^5.10.1",
+    "fast-xml-parser": "^5.12.0",
     "postcss": "^8.5.24",
-    "nanoid": "^3.3.18"
+    "nanoid": "^3.3.18",
+    "cross-spawn": "7.1.2",
+    "ws": "8.23.2",
+    "engine.io": "6.6.13",
+    "websocket-driver": "0.8.3",
+    "engine.io-client": "6.6.8",
+    "socket.io-adapter": "2.5.9"
   }
 }

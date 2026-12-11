@@ -7,7 +7,8 @@ import { keepBetterPrize } from "./prizes";
 import { Cell, Player } from "../types";
 
 const cells = board as Cell[];
-const move = (from: number, steps: number, feverActive = false) => resolveMove({ cell: from, name: "Сайфер" }, steps, cells, { feverActive });
+const move = (from: number, steps: number, feverActive = false) =>
+  resolveMove({ cell: from, name: "Сайфер" }, steps, cells, { feverActive });
 
 describe("audit regressions", () => {
   it("keeps the drop on 12 accessible after rollback", () => {
@@ -21,7 +22,9 @@ describe("audit regressions", () => {
     expect(move(9, 1, true).awardedBonus?.value).toBe(2300);
     expect(move(24, 1, true).awardedBonus?.value).toBe(4600);
     expect(move(63, 1, true).awardedBonus?.value).toBe(13800);
-    expect(keepBetterPrize(move(48, 1, true).awardedBonus, move(9, 1).awardedBonus!).active.value).toBe(2300);
+    expect(
+      keepBetterPrize(move(48, 1, true).awardedBonus, move(9, 1).awardedBonus!).active.value
+    ).toBe(2300);
   });
   it("only issues a coupon after a case is chosen", () => {
     const options = generateDropBoxOptions();
@@ -31,7 +34,21 @@ describe("audit regressions", () => {
     expect(issueDropCoupon(options[0]).promoCode).not.toBe(issueDropCoupon(options[0]).promoCode);
   });
   it("hides private state and real IDs from other viewers", () => {
-    const p = { id: "private-id", name: "@private", alias: "Сайфер", role: "player", cell: 12, color: "#fff", isOnline: true, lastRoll: 2, skipNextTurn: false, telegramId: 123, activeBonus: { name: "КРИСТАЛЛ", receivedAt: 1 }, prizeLog: [], pendingDropBox: { cellId: 12, options: generateDropBoxOptions() } } as Player;
+    const p = {
+      id: "private-id",
+      name: "@private",
+      alias: "Сайфер",
+      role: "player",
+      cell: 12,
+      color: "#fff",
+      isOnline: true,
+      lastRoll: 2,
+      skipNextTurn: false,
+      telegramId: 123,
+      activeBonus: { name: "КРИСТАЛЛ", receivedAt: 1 },
+      prizeLog: [],
+      pendingDropBox: { cellId: 12, options: generateDropBoxOptions() },
+    } as Player;
     const other = playerForViewer(p, "other");
     expect(other.id).not.toBe(p.id);
     expect(other.name).toBe("Сайфер");

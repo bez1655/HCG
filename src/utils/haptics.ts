@@ -19,7 +19,8 @@ interface TelegramHaptic {
 
 function getTelegramHaptic(): TelegramHaptic | null {
   if (typeof window === "undefined") return null;
-  const tg = (window as unknown as { Telegram?: { WebApp?: { HapticFeedback?: TelegramHaptic } } })?.Telegram?.WebApp;
+  const tg = (window as unknown as { Telegram?: { WebApp?: { HapticFeedback?: TelegramHaptic } } })
+    ?.Telegram?.WebApp;
   return tg?.HapticFeedback ?? null;
 }
 
