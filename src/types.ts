@@ -22,6 +22,9 @@ export interface ActiveBonus {
 
 /** One prize the player won — kept for the personal cabinet. */
 export interface PrizeRecord {
+  sourceMoveId?: string;
+  source?: "roll" | "drop";
+  coupon?: { code: string; discountPercent?: number };
   at: number;
   name: string;
   extra?: string;
@@ -198,10 +201,12 @@ export interface DropBoxOption {
   type: "jump" | "promo" | "item" | "penalty";
   value?: number;
   promoCode?: string;
+  discountPercent?: number;
   item?: CyberItem;
 }
 
 export interface DropBoxSession {
+  sourceMoveId?: string;
   cellId: number;
   options: DropBoxOption[];
 }
@@ -234,6 +239,8 @@ export interface ChatMessage {
 }
 
 export interface GameLog {
+  at?: number;
+  moveId?: string;
   id: string;
   message: string;
   timestamp: string;
