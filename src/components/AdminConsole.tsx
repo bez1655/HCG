@@ -20,6 +20,7 @@ import PlayerAchievementBadges from "./PlayerAchievementBadges";
 import { turnsLeft, pluralizeTurns } from "../game/rules";
 import { apiFetch } from "../config/api";
 import { isTokenVisible } from "../game/presence";
+import { findAdminPlayers, adminPlayerTitle, telegramHandle, normalizePlayerQuery } from "../game/adminPlayerSearch";
 
 interface AdminConsoleProps {
   gameState: GameState;
@@ -200,6 +201,15 @@ export default function AdminConsole({
   const setTurnsFor = (id: string, n: number) =>
     setGrantTurns((prev) => ({ ...prev, [id]: Math.min(10, Math.max(1, n)) }));
 
+  const [playerQuery, setPlayerQuery] = useState("");
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const selectedPlayer = gameState.players.find((p) => p.id === selectedPlayerId && p.role === "player");
+  const playerMatches = findAdminPlayers(gameState.players, playerQuery);
+  const selectPlayer = (id: string) => {
+    setSelectedPlayerId(id);
+    setPlayerQuery("");
+  };
+
   // Player editing dictionary
   const [playerEdits, setPlayerEdits] = useState<{
     [id: string]: { cell: number; name: string; color: string; chipImage: string; dirty?: boolean };
@@ -233,6 +243,9 @@ export default function AdminConsole({
         const e = next[p.id];
         const chip = p.chipImage || "/chips/chip_1.svg";
         if (!e) {
+          next[p.id] = { cell: p.cell, name: p.name, color: p.color, chipImage: chip };
+          changed = true;
+        } else if (e.dirty && Number(e.cell) === p.cell && e.name === p.name && e.color === p.color && e.chipImage === chip) {
           next[p.id] = { cell: p.cell, name: p.name, color: p.color, chipImage: chip };
           changed = true;
         } else if (!e.dirty) {
@@ -272,6 +285,13 @@ export default function AdminConsole({
     if (!edit) { setAdminNotice({ ok: false, text: "Нет данных строки." }); return; }
     const cell = Math.min(64, Math.max(0, Math.floor(Number(edit.cell))));
     if (!Number.isFinite(cell)) { setAdminNotice({ ok: false, text: "Клетка: число 0-64." }); return; }
+    const player = gameState.players.find((p) => p.id === pId);
+    if (!player) return;
+    if (edit.name !== player.name || edit.color !== player.color || edit.chipImage !== (player.chipImage || "/chips/chip_1.svg")) {
+      setAdminNotice({ ok: true, text: "Отправляю изменения игрока..." });
+      onUpdatePlayer({ id: pId, cell, name: edit.name, color: edit.color, chipImage: edit.chipImage });
+      return;
+    }
     const token = localStorage.getItem("hapstore_token") || "";
     setAdminNotice({ ok: true, text: "Сохраняю клетку..." });
     void apiFetch("/api/admin/set-player-cell", {
@@ -927,88 +947,60 @@ export default function AdminConsole({
             );
           })()}
 
-          {/* Control Deck Table Container */}
-          <div className="bg-[#151518] border border-[rgba(224,224,230,0.1)] rounded-lg overflow-hidden flex flex-col shadow-md">
-            <div className="p-4 border-b border-[rgba(224,224,230,0.1)] flex justify-between items-center bg-white/[0.02]">
-              <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[#e0e0e6]/60">
-                ЗАРЕГИСТРИРОВАННЫЕ УЧАСТНИКИ (
-                {gameState.players.filter((p) => p.role === "player").length})
-              </span>
+          {/* Single player control module */}
+          <div className="mx-auto w-full max-w-[680px] rounded-lg border border-[#00ffea]/20 bg-[#101f2d] p-3 shadow-md">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-mono text-xs font-bold uppercase text-slate-300">Управление игроками ({gameState.players.filter((p) => p.role === "player").length})</h2>
+              {selectedPlayer && <button type="button" className="text-xs text-[#00ffea]" onClick={() => { setSelectedPlayerId(null); setPlayerQuery(""); }}>Сбросить выбор</button>}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse font-sans">
-                <thead>
-                  <tr className="bg-white/[0.01] border-b border-[rgba(224,224,230,0.1)]">
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Участник
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Пароль
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Фишка
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Цвет
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Клетка
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Бонус (Приз)
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Инвентарь
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Статус
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60">
-                      Доступ
-                    </th>
-                    <th className="p-4 font-mono text-[10px] uppercase tracking-wider text-[#e0e0e6]/60 text-right">
-                      Действия
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[rgba(224,224,230,0.05)] text-sm">
-                  {gameState.players
-                    .filter((p) => p.role === "player")
-                    .map((p) => {
-                      const edit = playerEdits[p.id] || {
-                        cell: p.cell,
-                        name: p.name,
-                        color: p.color,
-                        chipImage: p.chipImage || "/chips/chip_1.svg",
-                      };
-                      return (
-                        <tr key={p.id} className="hover:bg-white/[0.01] transition-colors">
-                          {/* Participant Name & Avatar */}
-                          <td className="p-4">
-                            <div className="flex items-center gap-3">
-                              <PlayerAvatarWithBadges player={p} gameState={gameState} size="sm" />
-                              <div className="flex flex-col gap-1">
-                                <input
-                                  type="text"
-                                  value={edit.name}
-                                  onChange={(e) =>
-                                    handlePlayerEditChange(p.id, "name", e.target.value)
-                                  }
-                                  className="bg-[#0d0d0f] border border-[rgba(224,224,230,0.1)] rounded-sm p-1.5 text-xs text-[#e0e0e6] focus:outline-none focus:border-[#00ffea] font-mono"
-                                />
-                                <PlayerAchievementBadges player={p} gameState={gameState} compact />
-                              </div>
-                            </div>
-                          </td>
-                          {/* Password Security Status */}
-                          <td className="p-4 font-mono text-xs">
-                            <span className="px-2 py-1 rounded bg-[#00ffea]/10 text-[#00ffea] border border-[#00ffea]/30 text-[10px] font-bold flex items-center gap-1 w-fit">
-                              🔒 PBKDF2 ХЭШ
-                            </span>
-                          </td>
-                          {/* Chip Model */}
-                          <td className="p-4">
-                            <div className="flex items-center gap-2">
+            <div className="rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3">
+              <label htmlFor="admin-player-search" className="mb-1 block text-xs text-slate-300">Поиск игрока</label>
+              <input id="admin-player-search" type="search" autoComplete="off" value={playerQuery}
+                placeholder={selectedPlayer ? "Найти другого игрока" : "Введите имя или @username"}
+                onChange={(e) => { setSelectedPlayerId(null); setPlayerQuery(e.target.value); }}
+                onKeyDown={(e) => { if (e.key === "Escape") setPlayerQuery(""); if (e.key === "Enter" && playerMatches.length === 1) { e.preventDefault(); selectPlayer(playerMatches[0].id); } }}
+                className="w-full rounded border border-white/15 bg-[#0d0d0f] p-3 text-sm text-white focus:border-[#00ffea] focus:outline-none" />
+              {playerQuery.trim() && <div className="mt-2 max-h-60 overflow-y-auto rounded border border-[#00ffea]/20" aria-label="Результаты поиска">
+                <div className="px-3 py-1 text-[10px] text-slate-400" role="status">Найдено: {playerMatches.length}</div>
+                {playerMatches.map((p) => <button key={p.id} type="button" onClick={() => selectPlayer(p.id)} className="flex w-full items-center gap-3 border-t border-white/10 p-2 text-left hover:bg-[#00ffea]/10 focus:bg-[#00ffea]/10">
+                  <PlayerAvatarWithBadges player={p} gameState={gameState} size="sm" />
+                  <span className="min-w-0 flex-1"><span className="block break-words text-sm text-white">{adminPlayerTitle(p)}</span>
+                    {normalizePlayerQuery(adminPlayerTitle(p)) !== normalizePlayerQuery(telegramHandle(p)) && <span className="block break-words text-xs text-[#00ffea]">{telegramHandle(p)}</span>}
+                    <span className="block text-[10px] text-slate-400">Клетка {p.cell} {p.turnRequested ? " · Запрос хода" : ""}</span></span>
+                </button>)}
+                {playerMatches.length === 0 && <p className="p-3 text-xs text-slate-400">Игрок не найден</p>}
+              </div>}
+              {!selectedPlayer && <p className="mt-3 text-sm text-slate-400">Игрок не выбран</p>}
+            </div>
+            {(() => {
+              const pending = gameState.players.filter((p) => p.role === "player" && p.turnRequested);
+              return pending.length > 0 && <details className="my-2 rounded border border-amber-500/30 p-2 text-xs text-amber-300">
+                <summary className="cursor-pointer">Ожидают подтверждения ({pending.length})</summary>
+                <div className="mt-2 max-h-40 overflow-y-auto">{pending.map((p) => <button type="button" key={p.id} onClick={() => selectPlayer(p.id)} className="block w-full rounded p-2 text-left hover:bg-amber-500/10">{adminPlayerTitle(p)} {normalizePlayerQuery(adminPlayerTitle(p)) !== normalizePlayerQuery(telegramHandle(p)) ? telegramHandle(p) : ""} · {Math.max(1, p.turnsRequested || 1)}</button>)}</div>
+              </details>;
+            })()}
+            {selectedPlayer ? (() => {
+              const p = selectedPlayer;
+              const edit = playerEdits[p.id] || { cell: p.cell, name: p.name, color: p.color, chipImage: p.chipImage || "/chips/chip_1.svg" };
+              return <div key={p.id} className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <section className="col-span-full flex items-center gap-3 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3">
+                  <PlayerAvatarWithBadges player={p} gameState={gameState} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    {p.alias && normalizePlayerQuery(p.alias) !== normalizePlayerQuery(p.name) && normalizePlayerQuery(p.alias) !== normalizePlayerQuery(telegramHandle(p)) && <div className="break-words text-sm font-bold text-white">{p.alias}</div>}
+                    <label className="block text-xs text-[#00ffea]">Telegram / логин
+                      <input type="text" value={edit.name} onChange={(e) => handlePlayerEditChange(p.id, "name", e.target.value)} className="mt-1 block w-full rounded border border-white/10 bg-[#0d0d0f] p-2 text-sm text-white" />
+                    </label>
+                    {normalizePlayerQuery(p.name) !== normalizePlayerQuery(telegramHandle(p)) && <div className="mt-1 text-xs text-[#00ffea]">Telegram: {telegramHandle(p)}</div>}
+                    <PlayerAchievementBadges player={p} gameState={gameState} compact />
+                  </div>
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Защита</h3>
+                  <span className="break-words text-xs text-[#00ffea]">{_passwords[p.id] || "Нет данных"}</span>
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 ">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Фишка</h3>
+                  <div className="flex flex-wrap items-center gap-2">
                               <ChipImage
                                 src={edit.chipImage || p.chipImage || "/chips/chip_1.svg"}
                                 color={edit.color || p.color || "#00ffea"}
@@ -1022,33 +1014,35 @@ export default function AdminConsole({
                                 }
                                 className="bg-[#0d0d0f] border border-[rgba(224,224,230,0.1)] rounded-sm p-1.5 text-xs text-[#e0e0e6] focus:outline-none font-mono"
                               >
-                                {CHIP_MODELS.map((chipPath, idx) => (
+                                {!CHIP_MODELS.includes(edit.chipImage) && <option value={edit.chipImage}>Текущая</option>}
+                                 {CHIP_MODELS.map((chipPath, idx) => (
                                   <option key={chipPath} value={chipPath}>
                                     Фишка {idx + 1}
                                   </option>
                                 ))}
                               </select>
                             </div>
-                          </td>
-                          {/* Color */}
-                          <td className="p-4">
-                            <select
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 ">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Цвет</h3>
+                  <select
                               value={edit.color}
                               onChange={(e) =>
                                 handlePlayerEditChange(p.id, "color", e.target.value)
                               }
                               className="bg-[#0d0d0f] border border-[rgba(224,224,230,0.1)] rounded-sm p-2 text-xs text-[#e0e0e6] focus:outline-none"
                             >
-                              {ADMIN_COLORS.map((col) => (
+                              {!ADMIN_COLORS.includes(edit.color) && <option value={edit.color}>{edit.color}</option>}
+                               {ADMIN_COLORS.map((col) => (
                                 <option key={col} value={col}>
                                   {col}
                                 </option>
                               ))}
                             </select>
-                          </td>
-                          {/* Cell */}
-                          <td className="p-4">
-                            <input
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 ">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Клетка</h3>
+                  <input
                               type="number"
                               min="0"
                               max="64"
@@ -1056,10 +1050,10 @@ export default function AdminConsole({
                               onChange={(e) => handlePlayerEditChange(p.id, "cell", e.target.value)}
                               className="bg-[#0d0d0f] border border-[rgba(224,224,230,0.1)] rounded-sm p-2 text-xs text-[#e0e0e6] w-16 text-center focus:outline-none font-mono"
                             />
-                          </td>
-                          {/* Active Bonus / Prize Column */}
-                          <td className="p-4">
-                            {p.activeBonus ? (
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 col-span-full">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Призы</h3>
+                  {p.activeBonus ? (
                               <div className="flex flex-col gap-1 font-mono items-start">
                                 <span className="px-2 py-1 rounded text-[9px] font-bold bg-yellow-500/15 text-yellow-400 border border-yellow-500/30 flex items-center gap-1">
                                   🎁 {p.activeBonus.extra || p.activeBonus.name}
@@ -1128,10 +1122,10 @@ export default function AdminConsole({
                                 )}
                               </div>
                             )}
-                          </td>
-                          {/* Inventory & Quick Grants */}
-                          <td className="p-4">
-                            <div className="flex flex-col gap-1.5 font-mono items-start">
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 col-span-full">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Инвентарь</h3>
+                  <div className="flex flex-col gap-1.5 font-mono items-start">
                               <div className="flex items-center gap-1.5 text-[10px]">
                                 <span
                                   className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1"
@@ -1152,7 +1146,7 @@ export default function AdminConsole({
                                   🧲 {p.inventory?.filter((i) => i === "magnet").length || 0}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1 whitespace-nowrap">
+                              <div className="flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1188,14 +1182,14 @@ export default function AdminConsole({
                                 </button>
                               </div>
                             </div>
-                          </td>
-                          {/* Status */}
-                          <td className="p-4">
-                            <PlayerStatusBadge player={p} gameState={gameState} />
-                          </td>
-                          {/* Access */}
-                          <td className="p-4">
-                            {turnsLeft(p) > 0 ? (
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 col-span-full">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Статус</h3>
+                  <PlayerStatusBadge player={p} gameState={gameState} />
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 col-span-full">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Ходы</h3>
+                  {turnsLeft(p) > 0 ? (
                               <div className="flex flex-col items-start font-mono gap-1">
                                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[#00ffea]/10 text-[#00ffea] border border-[#00ffea]/30 uppercase">
                                   Одобрено: {turnsLeft(p)} {pluralizeTurns(turnsLeft(p))}
@@ -1299,15 +1293,15 @@ export default function AdminConsole({
                                 </button>
                               </div>
                             )}
-                          </td>
-                          {/* Actions */}
-                          <td className="p-4 text-right space-x-2 whitespace-nowrap">
-                            <button
+                </section>
+                <section className="min-w-0 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 col-span-full">
+                  <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Действия</h3>
+                  <button
                               onClick={() => handleSavePlayer(p.id)}
                               className="btn py-1.5 px-2.5 bg-[#00ffea]/15 hover:bg-[#00ffea]/25 text-[#00ffea] border border-[#00ffea]/20 rounded-sm text-[9px] cursor-pointer uppercase font-mono tracking-widest inline-flex items-center gap-1 transition"
                             >
                               <Save size={12} />
-                              SAVE
+                              СОХРАНИТЬ
                             </button>
                             <button
                               onClick={() => {
@@ -1318,25 +1312,18 @@ export default function AdminConsole({
                               }}
                               className="btn py-1.5 px-2 bg-[#ff007f]/10 hover:bg-[#ff007f]/20 text-[#ff007f] border border-[#ff007f]/20 rounded-sm cursor-pointer transition"
                             >
-                              <Trash size={12} />
+                              <Trash size={12} /> Удалить
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  {gameState.players.filter((p) => p.role === "player").length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={10}
-                        className="text-center py-8 text-[#e0e0e6]/40 font-mono italic"
-                      >
-                        Зарегистрированных участников нет. Используйте панель слева для создания.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                </section>
+              </div>;
+            })() : <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {["Защита", "Фишка", "Цвет", "Клетка", "Призы", "Инвентарь", "Статус", "Ходы"].map((label, index) => <section key={label} className={`min-h-16 rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3 ${index >= 4 ? "col-span-full" : ""}`}><h3 className="text-xs font-bold uppercase text-slate-300">{label}</h3><div className="mt-2 text-xs text-slate-500">—</div></section>)}
+              <section className="col-span-full rounded-lg border border-[#00ffea]/15 bg-[#0b1623] p-3">
+                <h3 className="mb-2 text-xs font-bold uppercase text-slate-300">Действия</h3>
+                <button type="button" disabled className="mr-2 rounded border border-[#00ffea]/20 p-2 text-xs text-slate-500">Сохранить</button>
+                <button type="button" disabled className="rounded border border-pink-500/20 p-2 text-xs text-slate-500">Удалить</button>
+              </section>
+            </div>}
           </div>
         </main>
       </div>
