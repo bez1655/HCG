@@ -1013,7 +1013,11 @@ describe("batch turn approval", () => {
     const player = await freshPlayer("@batch_asked");
     const { socket } = await connect(signToken(player.id, "player"));
     socket!.on("error", () => {});
+    const accepted = new Promise<{ turns: number }>((resolve) => {
+      socket!.once("turn:request_accepted", resolve);
+    });
     socket!.emit("player:request_turn", 4);
+    expect(await accepted).toEqual({ turns: 4 });
     await wait(400);
 
     expect((await playerIn(player.id)).turnsRequested).toBe(4);

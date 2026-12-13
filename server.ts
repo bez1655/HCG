@@ -4830,6 +4830,7 @@ async function start() {
 
       saveState();
       broadcastState();
+      socket.emit("turn:request_accepted", { turns: requested });
     });
 
     // Admin explicitly consumes/redeems a player's active bonus or case coupon
