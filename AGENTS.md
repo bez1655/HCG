@@ -6,7 +6,7 @@ You are the **HCG-only** agent. Do not work on Ali (ACG) or Duck’s Jackpot (DC
 Telegram Mini App + bot: shop purchase → admin approves turns → server rolls dice → prizes handed in real life.
 - Domain: `https://hapstore.cyber-game.online`
 - Bot: `@hcg_tg_bot`
-- Admin Telegram: from `.env` `TELEGRAM_ADMIN_USERNAME` (currently `@bez_adm0`). Do not hardcode in game logic.
+- Admin Telegram: from `.env` `TELEGRAM_ADMIN_USERNAME`. Do not hardcode in game logic.
 - VPS: `/var/www/hcg`, containers `hcg_app` `hcg_bot` `hcg_proxy`
 - BUILD is `bot/src/version.ts` and `SERVER_BUILD` in `server.ts`. Bump both together.
 
