@@ -3665,6 +3665,11 @@ describe("upgrade from a pre-batch state file", () => {
             role: "player",
             cell: 1,
             color: "#ff00aa",
+            chipImage: "/chips/chip_13.png?v=31",
+            characterClass: "analyst",
+            characterLevel: 3,
+            characterExp: 144,
+            characterStats: { str: 4, int: 9, lck: 5 },
             isOnline: false,
             lastRoll: null,
             skipNextTurn: false,
@@ -3803,6 +3808,86 @@ describe("upgrade from a pre-batch state file", () => {
       sock.close();
     }
   }, 25_000);
+  it("preserves old appearance on login and persists the new one before acknowledging", async () => {
+    const id = "p_legacy_2";
+    const state = () =>
+      fetch(`${UP_URL}/api/admin/state`, { headers: internalHeaders }).then((r) => r.json());
+    const getPlayer = (state: any) => state.players.find((p: any) => p.id === id);
+    const before = getPlayer(await state());
+    expect(before.chipImage).toBe("/chips/chip_13.svg");
+    expect(before.color).toBe("#ff00aa");
+    const login = await fetch(`${UP_URL}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "@legacy_idle", color: "#123456" }),
+    });
+    expect(login.status).toBe(200);
+    const session = await login.json();
+    expect(session.color).toBe("#ff00aa");
+
+    const sock = io(UP_URL, {
+      transports: ["websocket"],
+      auth: { token: session.token },
+      reconnection: false,
+      timeout: 4000,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.on("connect", resolve);
+        sock.on("connect_error", reject);
+      });
+      const change = { chipImage: "/chips/chip_17.svg", color: "#AABBCC" };
+      const rejected = await sock
+        .timeout(3000)
+        .emitWithAck("player:update_skin", { ...change, color: "red" });
+      expect(rejected.ok).toBe(false);
+      expect(getPlayer(await state()).chipImage).toBe(before.chipImage);
+      expect(await sock.timeout(3000).emitWithAck("player:update_skin", change)).toEqual({
+        ok: true,
+        chipImage: change.chipImage,
+        color: "#aabbcc",
+      });
+      const disk = () =>
+        JSON.parse(fs.readFileSync(path.join(upDir, "game-state-persistent.json"), "utf-8"));
+      const after = getPlayer(disk());
+      expect(after).toMatchObject({
+        chipImage: change.chipImage,
+        color: "#aabbcc",
+        cell: before.cell,
+        turnsApproved: before.turnsApproved,
+        characterClass: before.characterClass,
+        characterLevel: before.characterLevel,
+        characterExp: before.characterExp,
+        characterStats: before.characterStats,
+      });
+      const skinLogs = (state: any) =>
+        state.logs.filter((log: any) => log.id.startsWith("skin_")).length;
+      const committed = skinLogs(disk());
+      expect(committed).toBe(1);
+      expect((await sock.timeout(3000).emitWithAck("player:update_skin", change)).ok).toBe(true);
+      expect(skinLogs(disk())).toBe(committed);
+      const edit = (body: Record<string, unknown>) =>
+        fetch(`${UP_URL}/api/admin/set-player-cell`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${signToken("admin_user", "admin")}`,
+          },
+          body: JSON.stringify({ playerId: id, cell: before.cell, ...body }),
+        });
+      expect((await edit({ chipImage: "/chips/chip_14.svg", color: "red" })).status).toBe(400);
+      expect(getPlayer(disk()).chipImage).toBe(change.chipImage);
+      expect((await edit({ chipImage: "/chips/chip_14.svg", color: "#222aaa" })).status).toBe(200);
+      expect(getPlayer(disk())).toMatchObject({
+        chipImage: "/chips/chip_14.svg",
+        color: "#222aaa",
+        characterExp: 144,
+        cell: before.cell,
+      });
+    } finally {
+      sock.close();
+    }
+  }, 15_000);
 });
 
 describe("результат хода сообщается игроку", () => {
