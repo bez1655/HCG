@@ -2776,7 +2776,14 @@ describe("player aliases hide real handles", () => {
     );
     const alice = state.players.find((p: any) => p.role === "player");
 
-    await fetch(`${AL_URL}/api/admin/bot-approve-turn`, {
+    expect(alice?.alias).toBeTruthy();
+    // Public logs intentionally omit prize-bearing rolls. Use an ordinary
+    // destination so the test cannot miss the row due to a random prize.
+    await positionAndCharge(AL_URL, alice.id, 12);
+    const previousRolls = new Set(
+      (await publicState()).logs.filter((l: any) => l.type === "roll").map((l: any) => l.id)
+    );
+    const approval = await fetch(`${AL_URL}/api/admin/bot-approve-turn`, {
       method: "POST",
       headers: internalHeaders,
       body: JSON.stringify({
@@ -2786,26 +2793,45 @@ describe("player aliases hide real handles", () => {
         turns: 1,
       }),
     });
-    await wait(250);
+    expect(await approval.json()).toMatchObject({ success: true, turns: 1 });
+    expect(approval.status).toBe(200);
 
-    const sock = io(AL_URL, {
-      transports: ["websocket"],
-      auth: { token: signToken(alice.id, "player") },
-      reconnection: false,
-    });
-    await new Promise<void>((r) => sock.on("connect", () => r()));
-    sock.on("error", () => {});
-    sock.emit("roll:request");
-    await wait(700);
-    sock.close();
-
-    const after = await publicState();
-    const logs = JSON.stringify(after.logs);
-    expect(logs).not.toContain("secret_alice");
-    expect(logs).not.toContain("secret_bob");
-    // Запись о броске действительно появилась — иначе проверять нечего.
-    expect(after.logs.some((l: any) => /выбросил/.test(l.message))).toBe(true);
-    expect(after.logs.some((l: any) => l.message.includes(alice.alias))).toBe(true);
+    const { socket } = await socketState(alice.id);
+    try {
+      const result = await new Promise<{ steps: number }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("No response to roll")), 5_000);
+        socket.once("roll:result", (result) => {
+          clearTimeout(timer);
+          resolve(result);
+        });
+        socket.once("error", (reason) => {
+          clearTimeout(timer);
+          reject(new Error(String(reason)));
+        });
+        socket.emit("roll:request", { useItem: "loaded_dice" });
+      });
+      let after: Awaited<ReturnType<typeof publicState>>;
+      await expect
+        .poll(
+          async () => {
+            after = await publicState();
+            return after.logs
+              .filter((l: any) => l.type === "roll" && !previousRolls.has(l.id))
+              .map((l: any) => l.message);
+          },
+          { timeout: 5_000 }
+        )
+        .toEqual([
+          expect.stringContaining(
+            `🎲 ${alice.alias} выбросил ${result.steps} и переместился на клетку `
+          ),
+        ]);
+      const logs = JSON.stringify(after!.logs);
+      expect(logs).not.toContain("secret_alice");
+      expect(logs).not.toContain("secret_bob");
+    } finally {
+      socket.close();
+    }
   }, 25_000);
 
   it("uses the alias as the chat sender name", async () => {
