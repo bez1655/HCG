@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { Player } from "../types";
 import { getConfirmedLaps } from "../utils/achievements";
 
 export { getConfirmedLaps };

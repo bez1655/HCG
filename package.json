@@ -44,7 +44,7 @@
     "socket.io": "^4.8.3",
     "socket.io-client": "^4.8.3",
     "socks-proxy-agent": "^10.1.0",
-    "zod": "^4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -64,8 +64,8 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "typescript-eslint": "^8.65.0",
-    "vite": "^6.2.3",
-    "vitest": "^3.2.4"
+    "vite": "6.4.6",
+    "vitest": "4.1.12"
   },
   "engines": {
     "node": ">=22"

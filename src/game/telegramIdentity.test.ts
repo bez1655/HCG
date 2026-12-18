@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { applyTelegramHandle, findPlayerByTelegram, isCurrentLoginHandle } from "./telegramIdentity";
+import {
+  applyTelegramHandle,
+  findPlayerByTelegram,
+  isCurrentLoginHandle,
+} from "./telegramIdentity";
 import type { Player } from "../types";
 
 function p(partial: Partial<Player> & { id: string; name: string }): Player {

@@ -42,7 +42,12 @@ jobs:
       - name: Build client and server bundles
         run: npm run build
 
+      - name: Install bot dependencies for end-to-end tests
+        run: npm ci --prefix bot
+
       - name: End-to-end tests
+        env:
+          TELEGRAM_API_ROOT: http://127.0.0.1:1
         run: npx vitest run --config vitest.e2e.config.ts
 
   bot:

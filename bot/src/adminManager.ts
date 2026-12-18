@@ -79,6 +79,46 @@ export class AdminManager {
     return this.adminUsernames.has(formatHandle(username));
   }
 
+  /**
+   * Resolve the actor of an admin callback, not the author of its message.
+   * Only a Telegram-confirmed identity in that user's own DM may supply a
+   * username missing from a callback. The admin allowlist remains decisive.
+   */
+  public async callbackAdminHandle(ctx: Context): Promise<string | undefined> {
+    const sender = ctx.callbackQuery?.from;
+    if (
+      !sender ||
+      sender.is_bot !== false ||
+      !Number.isSafeInteger(sender.id) ||
+      sender.id <= 0 ||
+      !ctx.chat
+    )
+      return undefined;
+    if (ctx.chat.type !== "private") {
+      return sender.username && this.isAdmin(sender.username)
+        ? formatHandle(sender.username)
+        : undefined;
+    }
+    if (ctx.chat.id !== sender.id) return undefined;
+    if (sender.username) {
+      return this.isAdmin(sender.username) ? formatHandle(sender.username) : undefined;
+    }
+    try {
+      const peer = await ctx.telegram.getChat(sender.id);
+      if (
+        peer.type === "private" &&
+        peer.id === sender.id &&
+        peer.username &&
+        this.isAdmin(peer.username)
+      ) {
+        return formatHandle(peer.username);
+      }
+    } catch {
+      console.warn("[HCG bot] Cannot verify private admin callback identity");
+    }
+    return undefined;
+  }
+
   public isValidHandle(username: string): boolean {
     return /^@[a-z0-9_]{5,32}$/.test(formatHandle(username));
   }

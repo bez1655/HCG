@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  parseTurnLogLine,
-  entriesFromLogs,
-  pairAsks,
-  formatTurnJournalText,
-} from "./turnJournal";
+import { parseTurnLogLine, entriesFromLogs, pairAsks, formatTurnJournalText } from "./turnJournal";
 import type { GameLog, Player } from "../types";
 
 function p(id: string, name: string, alias: string): Player {

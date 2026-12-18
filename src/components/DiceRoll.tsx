@@ -22,7 +22,7 @@
  *     and the parent holds an independent backstop. A stuck overlay is worse
  *     than a missing animation.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { playSound } from "../utils/sounds";
 import { hapticImpact, hapticNotification } from "../utils/haptics";
 
@@ -154,7 +154,10 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
    * otherwise restart the whole sequence mid-roll.
    */
   const doneRef = useRef(onDone);
-  doneRef.current = onDone;
+  useLayoutEffect(() => {
+    doneRef.current = onDone;
+  }, [onDone]);
+  const runRef = useRef(0);
   const firedRef = useRef(false);
 
   // A face the server should never send still has to render something.
@@ -162,6 +165,7 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
   const colour = FACE_COLOURS[face] ?? "#00ffaa";
 
   useEffect(() => {
+    const run = ++runRef.current;
     ensureStyles();
 
     // Sounds are fire-and-forget: an audio failure must never hold up the
@@ -190,11 +194,12 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
       hapticNotification("success");
     }, SPIN_MS);
 
-    const toDone = setTimeout(() => {
-      if (firedRef.current) return;
+    const finish = () => {
+      if (runRef.current !== run || firedRef.current) return;
       firedRef.current = true;
       doneRef.current(face);
-    }, SPIN_MS + HOLD_MS);
+    };
+    const toDone = setTimeout(finish, SPIN_MS + HOLD_MS);
 
     return () => {
       clearInterval(spinHapticInterval);
@@ -202,10 +207,9 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
       clearTimeout(toDone);
       // Unmounted before finishing — tell the parent anyway, or it would sit
       // waiting for a callback that can no longer arrive.
-      if (!firedRef.current) {
-        firedRef.current = true;
-        doneRef.current(face);
-      }
+      // StrictMode can immediately run setup again; a new run supersedes
+      // this cleanup before the deferred notification executes.
+      void Promise.resolve().then(finish);
     };
     // Deliberately empty: this sequence belongs to one mount. The parent
     // gives every roll a fresh key, so a new roll is a new component.
@@ -231,9 +235,7 @@ export default function DiceRoll({ result, onDone }: DiceRollProps) {
         {landed && <div className="hcg-dice-value">{face}</div>}
       </div>
 
-      <div className="hcg-dice-caption">
-        {landed ? `Перемещение на ${face}` : "Бросок…"}
-      </div>
+      <div className="hcg-dice-caption">{landed ? `Перемещение на ${face}` : "Бросок…"}</div>
     </div>
   );
 }

@@ -39,9 +39,9 @@ const SESSION_SECRET = "e2e-session-secret-" + "d".repeat(20);
 const ADMIN_PASSWORD = "E2eAdminPassword2026";
 
 const ADMIN_HANDLE = "e2e_boss";
-const ADMIN_CHAT = 111;
+const ADMIN_CHAT = 987002;
 const PLAYER_HANDLE = "e2e_rookie";
-const PLAYER_CHAT = 222;
+const PLAYER_CHAT = 987001;
 const PLAYER_TG_ID = 987001;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +53,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 interface SentMessage {
   chat_id: string | number;
   text: string;
-  reply_markup?: { inline_keyboard?: Array<Array<Record<string, unknown>>> };
+  message_id: number;
+  reply_markup?: { force_reply?: boolean; inline_keyboard?: Array<Array<Record<string, unknown>>> };
 }
 
 interface EditedMessage {
@@ -112,6 +113,16 @@ function startTelegramStub(): Promise<void> {
         case "getMe":
           return reply({ id: 1, is_bot: true, username: "hcg_test_bot", first_name: "HCG" });
 
+        case "getChat": {
+          const id = Number(body.chat_id);
+          return reply({
+            id,
+            type: "private",
+            first_name: "Test",
+            username: id === ADMIN_CHAT ? ADMIN_HANDLE : PLAYER_HANDLE,
+          });
+        }
+
         case "getUpdates": {
           // Long-poll: hold the request briefly, then hand over anything queued.
           const deadline = Date.now() + 700;
@@ -127,9 +138,10 @@ function startTelegramStub(): Promise<void> {
         }
 
         case "sendMessage": {
-          sent.push(body);
+          const messageId = messageSeq++;
+          sent.push({ ...body, message_id: messageId });
           return reply({
-            message_id: messageSeq++,
+            message_id: messageId,
             chat: { id: body.chat_id },
             text: body.text,
           });
@@ -179,12 +191,17 @@ function textUpdate(text: string, from: { username: string; id: number; chatId: 
   };
 }
 
-function callbackUpdate(data: string, from: { username: string; id: number; chatId: number }) {
+function callbackUpdate(data: string, from: { username?: string; id: number; chatId: number }) {
   return {
     update_id: updateSeq++,
     callback_query: {
       id: String(updateSeq),
-      from: { id: from.id, is_bot: false, first_name: from.username, username: from.username },
+      from: {
+        id: from.id,
+        is_bot: false,
+        first_name: from.username || "Test",
+        username: from.username,
+      },
       message: {
         message_id: messageSeq++,
         date: Math.floor(Date.now() / 1000),
@@ -198,7 +215,7 @@ function callbackUpdate(data: string, from: { username: string; id: number; chat
 }
 
 const PLAYER = { username: PLAYER_HANDLE, id: PLAYER_TG_ID, chatId: PLAYER_CHAT };
-const ADMIN = { username: ADMIN_HANDLE, id: 987002, chatId: ADMIN_CHAT };
+const ADMIN = { username: ADMIN_HANDLE, id: ADMIN_CHAT, chatId: ADMIN_CHAT };
 
 /** Push an update and give the bot time to process it. */
 async function deliver(update: unknown, settleMs = 900) {
@@ -217,6 +234,33 @@ function messagesTo(chatId: number, since = 0): SentMessage[] {
 
 beforeAll(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hcg-bot-e2e-"));
+  fs.writeFileSync(
+    path.join(dataDir, "game-state-persistent.json"),
+    JSON.stringify({
+      schemaVersion: 3,
+      players: [
+        {
+          id: "p_coupon_fixture",
+          name: "@coupon_fixture",
+          role: "player",
+          cell: 0,
+          color: "#00ffaa",
+          isOnline: false,
+          lastRoll: null,
+          skipNextTurn: false,
+          prizeLog: [
+            { at: 1, name: "Test coupon", extra: "HAP-TESTONE", redeemed: false },
+            { at: 2, name: "Other coupon", extra: "HAP-TESTTWO", redeemed: false },
+          ],
+        },
+      ],
+      cells: [],
+      currentPlayerId: null,
+      turnStatus: "waiting_roll",
+      chatMessages: [],
+      logs: [],
+    })
+  );
 
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.pbkdf2Sync(ADMIN_PASSWORD, salt, 100000, 32, "sha256").toString("hex");
@@ -234,6 +278,7 @@ beforeAll(async () => {
       SESSION_SECRET,
       INTERNAL_API_SECRET: INTERNAL_SECRET,
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_API_ROOT: `http://127.0.0.1:${TG_PORT}`,
       TELEGRAM_ADMIN_USERNAME: `@${ADMIN_HANDLE}`,
       WEB_APP_URL: GAME_URL,
       LOG_LEVEL: "silent",
@@ -253,7 +298,7 @@ beforeAll(async () => {
   // `detached` puts the bot in its own process group, so the whole group can
   // be killed at teardown. Without it, tsx's child Node process survives
   // SIGTERM and the suite hangs until the hook times out.
-  botProcess = spawn("npx", ["tsx", "src/index.ts"], {
+  botProcess = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     detached: true,
     cwd: path.join(ROOT, "bot"),
     env: {
@@ -356,8 +401,11 @@ describe("bot: registration request", () => {
     expect(card.text).toContain(String(PLAYER_TG_ID));
 
     const buttons = (card.reply_markup?.inline_keyboard || []).flat();
-    expect(buttons.map((b) => b.text)).toEqual(["✅ ЗАРЕГИСТРИРОВАТЬ", "❌ ОТКАЗАТЬ"]);
-    expect(buttons[0].callback_data).toBe(`approve_reg:@${PLAYER_HANDLE}`);
+    expect(buttons.map((b) => b.callback_data)).toEqual([
+      `approve_reg:@${PLAYER_HANDLE}`,
+      `reject_reg:@${PLAYER_HANDLE}`,
+      `whois_user:@${PLAYER_HANDLE}`,
+    ]);
   });
 
   it("does not spam the administrator when the player asks twice", async () => {
@@ -393,7 +441,11 @@ describe("bot: approval", () => {
 
   it("creates the player and sends them a generated login and password", async () => {
     const before = sent.length;
-    await deliver(callbackUpdate(`approve_reg:@${PLAYER_HANDLE}`, ADMIN), 1500);
+    // Telegram may omit the username in a private callback, but not its sender ID.
+    await deliver(
+      callbackUpdate(`approve_reg:@${PLAYER_HANDLE}`, { ...ADMIN, username: undefined }),
+      1500
+    );
 
     const toPlayer = messagesTo(PLAYER_CHAT, before);
     const creds = toPlayer.find((m) => m.text.includes("РЕГИСТРАЦИЯ ОДОБРЕНА"));
@@ -515,7 +567,7 @@ describe("bot: approval", () => {
     await deliver(textUpdate("/start", PLAYER));
 
     const greeting = messagesTo(PLAYER_CHAT, before)[0];
-    expect(greeting.text).toContain("Вы зарегистрированы");
+    expect(greeting.text).toContain("Ты в сетке");
 
     const buttons = (greeting.reply_markup?.inline_keyboard || []).flat();
     expect(buttons.some((b) => b.callback_data === "self_register")).toBe(false);
@@ -525,9 +577,9 @@ describe("bot: approval", () => {
   it("tells a player who asks again that they are already in", async () => {
     const before = sent.length;
     await deliver(textUpdate("/register", PLAYER));
-    expect(
-      messagesTo(PLAYER_CHAT, before).some((m) => m.text.includes("уже зарегистрированы"))
-    ).toBe(true);
+    expect(messagesTo(PLAYER_CHAT, before).some((m) => m.text.includes("Вы уже в игре"))).toBe(
+      true
+    );
   });
 });
 
@@ -660,5 +712,59 @@ describe("bot: help depends on who is asking", () => {
     // Свои команды при этом на месте.
     expect(help!.text).toContain("/register");
     expect(help!.text).toContain("/play");
+  });
+});
+
+describe("bot: dedicated coupon redemption", () => {
+  it("uses a separate prompt/button and reports an unknown code without claiming success", async () => {
+    const before = sent.length;
+    await deliver(textUpdate("/requests", ADMIN));
+    const summary = messagesTo(ADMIN_CHAT, before).find((m) =>
+      m.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === "hcg_coupon_help")
+    );
+    expect(summary).toBeTruthy();
+
+    await deliver(callbackUpdate("hcg_coupon_help", { ...ADMIN, username: undefined }));
+    const prompt = messagesTo(ADMIN_CHAT, before).find((m) => m.reply_markup?.force_reply);
+    expect(prompt).toBeTruthy();
+    const update = textUpdate("hap-nosuchcode", ADMIN);
+    await deliver({
+      ...update,
+      message: { ...update.message, reply_to_message: { message_id: prompt!.message_id } },
+    });
+    const data = `hcg_rc:${ADMIN.id}:HAP-NOSUCHCODE`;
+    expect(
+      messagesTo(ADMIN_CHAT, before).some((m) =>
+        m.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === data)
+      )
+    ).toBe(true);
+    await deliver(callbackUpdate(data, { ...ADMIN, username: undefined }));
+    expect(messagesTo(ADMIN_CHAT, before).some((m) => m.text === "Промокод не найден.")).toBe(true);
+  });
+
+  it("redeems the one exact code after confirmation; repeats and denied peers change nothing", async () => {
+    const before = sent.length;
+    const toggle = `hcg_rc:${ADMIN.id}:HAP-TESTONE`;
+    const getFixture = async () => {
+      const state = await fetch(`${GAME_URL}/api/admin/state`, {
+        headers: { "X-Internal-Token": INTERNAL_SECRET },
+      }).then((response) => response.json());
+      return state.players.find((p: any) => p.id === "p_coupon_fixture").prizeLog;
+    };
+
+    await deliver(textUpdate("/redeem_coupon hap-testone", ADMIN));
+    expect((await getFixture()).filter((row: any) => row.redeemed)).toEqual([]);
+    await deliver(callbackUpdate(toggle, PLAYER));
+    expect((await getFixture()).filter((row: any) => row.redeemed)).toEqual([]);
+    await deliver(callbackUpdate(toggle, { ...ADMIN, username: undefined }));
+    const first = await getFixture();
+    expect(first[0]).toMatchObject({ extra: "HAP-TESTONE", redeemed: true });
+    expect(first[1]).toMatchObject({ extra: "HAP-TESTTWO", redeemed: false });
+    expect(messagesTo(ADMIN_CHAT, before).some((m) => m.text === "✅ Промокод списан.")).toBe(true);
+    await deliver(callbackUpdate(toggle, ADMIN));
+    expect(await getFixture()).toEqual(first);
+    expect(
+      messagesTo(ADMIN_CHAT, before).some((m) => m.text === "Промокод уже списан ранее.")
+    ).toBe(true);
   });
 });
