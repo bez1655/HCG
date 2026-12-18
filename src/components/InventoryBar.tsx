@@ -105,10 +105,7 @@ export default function InventoryBar({
 
               {/* Count badge in corner */}
               <div className="absolute top-1 right-1 px-1 py-0.2 bg-black/80 rounded border border-white/20">
-                <span
-                  className="font-mono text-[8px] font-black"
-                  style={{ color: item.color }}
-                >
+                <span className="font-mono text-[8px] font-black" style={{ color: item.color }}>
                   ×{item.count}
                 </span>
               </div>

@@ -1,0 +1,47 @@
+name: HCG apply reviewed security lockfiles
+on:
+  push:
+    branches: [fix/hcg-stabilization-2026-12-10]
+    paths: [.github/workflows/hcg-apply-reviewed-lockfiles.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/fix/hcg-stabilization-2026-12-10'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: hcg-targeted-security-candidate
+          run-id: 48576501002
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the exact reviewed artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          sha256sum -c <<'CHECKSUMS'
+          fc69b0bf8bd22ddd9907ce97a8ea4e40d1c9daecde43e4c5434ca0fa51604b4e  root/package-lock.json
+          c99ae3e239c4e88978a47bcb9c39735e980b8b68a0c120b46f855e467e6c9f3b  root/package.json
+          7f5112c1b17d92d7264e2b4f46924599dc10342468c691d2826b3cc05e9878a9  bot/package-lock.json
+          94e57fb520ef76bdf22b764578244fc1faa9c011b17426453eb3f9da81dc471e  bot/package.json
+          d05c5ce5cbdf45bb103544d31d5343e558559421e16d5b1f77eacc5afd3d5cc7  root/audit.json
+          abe7b13a0f2090e0d4298a556b2c05307caa53b375c63cf4241d0f0e93adbffa  bot/audit.json
+          CHECKSUMS
+      - name: Commit only the four verified manifests and lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp candidate/root/package.json candidate/root/package-lock.json .
+          cp candidate/bot/package.json candidate/bot/package-lock.json bot/
+          git add -- package.json package-lock.json bot/package.json bot/package-lock.json
+          git diff --cached --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "security: apply checksum-reviewed Vitest and WebSocket dependency updates"
+          git push origin HEAD:refs/heads/fix/hcg-stabilization-2026-12-10

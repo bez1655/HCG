@@ -19,9 +19,17 @@ export function playerForViewer(p: Player, viewerId?: string): Player {
     return own;
   }
   return {
-    id: publicPlayerKey(p.id), name: p.alias || (p.role === "admin" ? "Администратор" : "Игрок"), alias: p.alias,
-    role: p.role, cell: p.cell, color: p.color, isOnline: p.isOnline,
-    lastRoll: p.lastRoll, skipNextTurn: false, lastSeenAt: p.lastSeenAt,
-    avatar: p.avatar, chipImage: p.chipImage,
+    id: publicPlayerKey(p.id),
+    name: p.alias || (p.role === "admin" ? "Администратор" : "Игрок"),
+    alias: p.alias,
+    role: p.role,
+    cell: p.cell,
+    color: p.color,
+    isOnline: p.isOnline,
+    lastRoll: p.lastRoll,
+    skipNextTurn: false,
+    lastSeenAt: p.lastSeenAt,
+    avatar: p.avatar,
+    chipImage: p.chipImage,
   };
 }

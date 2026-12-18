@@ -1,0 +1,109 @@
+name: HCG reviewed dependency candidate
+
+on:
+  push:
+    branches: [fix/hcg-stabilization-2026-12-10]
+    paths:
+      - .github/workflows/hcg-reviewed-dependency-candidate.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-candidate:
+    if: github.ref == 'refs/heads/fix/hcg-stabilization-2026-12-10'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Reproduce reviewed lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit fix --package-lock-only --ignore-scripts --no-force || true
+          npm --prefix bot audit fix --package-lock-only --ignore-scripts --no-force || true
+          git diff --exit-code -- package.json bot/package.json
+          printf '%s  %s\n' \
+            2e7a9ed5f006bc0bf3574634114da5d7416246e8974ad36b2b2a7fdaf3de35e8 package-lock.json \
+            513268d26896ba3145ac26d9a080d84246ca0cee1fb20d4f9dc4f20eeff4f819 bot/package-lock.json | sha256sum -c -
+      - name: Install reviewed candidate
+        run: npm ci && npm --prefix bot ci
+      - name: Verify TypeScript
+        run: npm run lint:types && npm --prefix bot run build
+      - name: Verify unit tests
+        run: npm test
+      - name: Verify application build
+        run: npm run build
+      - name: Verify end-to-end tests
+        run: npx vitest run --config vitest.e2e.config.ts
+      - name: Export reviewed candidate and audit
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p reviewed/root reviewed/bot
+          cp package.json package-lock.json reviewed/root/
+          cp bot/package.json bot/package-lock.json reviewed/bot/
+          npm audit --json > reviewed/root/audit.json || true
+          npm --prefix bot audit --json > reviewed/bot/audit.json || true
+          git diff -- package.json package-lock.json bot/package.json bot/package-lock.json > reviewed/dependencies.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hcg-reviewed-dependencies
+          path: reviewed/
+          retention-days: 7
+
+  remaining-advisories:
+    if: github.ref == 'refs/heads/fix/hcg-stabilization-2026-12-10'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Inspect registry and test targeted remediation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p targeted
+          npm view ws@8.23.0 version engines --json > targeted/ws-registry.json
+          npm view vitest@5.1.2 version engines peerDependencies --json > targeted/vitest-registry.json
+          npm audit fix --package-lock-only --ignore-scripts --no-force || true
+          npm --prefix bot audit fix --package-lock-only --ignore-scripts --no-force || true
+          npm pkg set overrides.ws=8.23.0
+          npm --prefix bot pkg set overrides.ws=8.23.0
+          npm install --save-dev --save-exact vitest@5.1.2 --package-lock-only --ignore-scripts
+          npm --prefix bot install --package-lock-only --ignore-scripts
+          npm ci
+          npm --prefix bot ci
+      - name: Verify compatibility
+        run: npm run lint:types && npm --prefix bot run build && npm test && npm run build
+      - name: Verify integration
+        run: npx vitest run --config vitest.e2e.config.ts
+      - name: Save audit and diff
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p targeted/root targeted/bot
+          cp package.json package-lock.json targeted/root/
+          cp bot/package.json bot/package-lock.json targeted/bot/
+          npm audit --json > targeted/root/audit.json || true
+          npm --prefix bot audit --json > targeted/bot/audit.json || true
+          git diff -- package.json package-lock.json bot/package.json bot/package-lock.json > targeted/dependencies.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hcg-targeted-security-candidate
+          path: targeted/
+          retention-days: 7
+      - name: Enforce high and critical audit gate
+        run: |
+          npm audit --audit-level=high
+          npm --prefix bot audit --audit-level=high

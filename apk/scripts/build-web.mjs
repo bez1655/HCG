@@ -73,11 +73,15 @@ try {
 // tokens. Refusing http:// here is friendlier than an APK that silently fails
 // on every request.
 if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-  console.error(`\n❌ Адрес должен начинаться с https:// или http:// — получено "${parsed.protocol}//"\n`);
+  console.error(
+    `\n❌ Адрес должен начинаться с https:// или http:// — получено "${parsed.protocol}//"\n`
+  );
   process.exit(1);
 }
 if (parsed.protocol === "http:") {
-  console.warn(`\n⚠️ Предупреждение: адрес использует http:// — для боевого сервера рекомендуется https://\n`);
+  console.warn(
+    `\n⚠️ Предупреждение: адрес использует http:// — для боевого сервера рекомендуется https://\n`
+  );
 }
 
 console.log(`\n▸ Сервер игры: ${apiBase}`);
@@ -85,15 +89,11 @@ console.log("▸ Собираю веб-клиент из общих исходн
 
 fs.rmSync(WWW, { recursive: true, force: true });
 
-execFileSync(
-  "npx",
-  ["vite", "build", "--outDir", WWW, "--emptyOutDir"],
-  {
-    cwd: ROOT,
-    stdio: "inherit",
-    env: { ...process.env, VITE_API_BASE_URL: apiBase },
-  }
-);
+execFileSync("npx", ["vite", "build", "--outDir", WWW, "--emptyOutDir"], {
+  cwd: ROOT,
+  stdio: "inherit",
+  env: { ...process.env, VITE_API_BASE_URL: apiBase },
+});
 
 // Verify rather than assume: if the origin did not make it into the bundle,
 // the APK is broken and this is the last cheap moment to notice.
@@ -101,9 +101,7 @@ const assets = path.join(WWW, "assets");
 const bundles = fs.existsSync(assets)
   ? fs.readdirSync(assets).filter((f) => f.endsWith(".js"))
   : [];
-const baked = bundles.some((f) =>
-  fs.readFileSync(path.join(assets, f), "utf8").includes(apiBase)
-);
+const baked = bundles.some((f) => fs.readFileSync(path.join(assets, f), "utf8").includes(apiBase));
 
 if (!baked) {
   console.error("\n❌ Адрес сервера не попал в сборку. Приложение не заработает.");

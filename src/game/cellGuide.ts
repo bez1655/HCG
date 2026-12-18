@@ -155,7 +155,12 @@ export function buildGuide(cells: Cell[]): GuideSection[] {
 }
 
 /** Короткая сводка: сколько каких клеток на доске. */
-export function guideSummary(cells: Cell[]): { prizes: number; boosts: number; traps: number; total: number } {
+export function guideSummary(cells: Cell[]): {
+  prizes: number;
+  boosts: number;
+  traps: number;
+  total: number;
+} {
   return {
     prizes: cells.filter((c) => c.type === CellType.BITCOIN || c.type === CellType.FLASK).length,
     boosts: cells.filter((c) => c.type === CellType.BONUS).length,

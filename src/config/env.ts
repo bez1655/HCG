@@ -179,6 +179,7 @@ export const app = {
 export const telegram = {
   botToken: secrets.telegramBotToken,
   groupChatId: optional("TELEGRAM_GROUP_CHAT_ID"),
+  reportWorkgroupId: optional("TELEGRAM_INFO_REPORT_CHAT_ID"),
   /**
    * Administrator handle. No default: hardcoding a personal username meant
    * every fork notified a stranger and leaked that identity in the source.
