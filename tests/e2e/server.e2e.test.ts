@@ -3041,6 +3041,7 @@ describe("players are never told about each other", () => {
   const ADMIN_HANDLE = "@privacy_boss";
   const ADMIN_CHAT = 7001;
   const GROUP_CHAT = -100999;
+  const WORKGROUP_CHAT = -100998;
 
   let sent: Array<{ chat_id: string | number; text: string }> = [];
   let pvServer: ChildProcess;
@@ -3049,6 +3050,7 @@ describe("players are never told about each other", () => {
 
   /** Всё, что ушло в общую группу. Должно остаться пустым. */
   const toGroup = () => sent.filter((m) => String(m.chat_id) === String(GROUP_CHAT));
+  const toWorkgroup = () => sent.filter((m) => String(m.chat_id) === String(WORKGROUP_CHAT));
   /** Сообщения администратору. */
   const toAdmin = () => sent.filter((m) => String(m.chat_id) === String(ADMIN_CHAT));
 
@@ -3096,6 +3098,7 @@ describe("players are never told about each other", () => {
         // Группа НАСТРОЕНА. Именно поэтому тест что-то доказывает: если бы
         // её не было, сообщения не ушли бы туда просто из-за пустой настройки.
         TELEGRAM_GROUP_CHAT_ID: String(GROUP_CHAT),
+        TELEGRAM_INFO_REPORT_CHAT_ID: String(WORKGROUP_CHAT),
         TELEGRAM_API_ROOT: `http://127.0.0.1:${TG3_PORT}`,
         LOG_LEVEL: "silent",
       },
@@ -3167,6 +3170,7 @@ describe("players are never told about each other", () => {
     sock.close();
 
     expect(toGroup()).toEqual([]);
+    expect(toWorkgroup()).toEqual([]);
     // Администратор при этом узнал — иначе игру не в чем было бы одобрять.
     expect(toAdmin().some((m) => /ЗАПРОС ХОДА/.test(m.text))).toBe(true);
   }, 30_000);
@@ -3219,6 +3223,9 @@ describe("players are never told about each other", () => {
           toAdmin().some((m) => /ПОБЕДИТЕЛЬ/.test(m.text) && /МЕГА-КРИСТАЛЛ/.test(m.text))
         )
         .toBe(true);
+      await expect.poll(() => toWorkgroup().length).toBe(1);
+      expect(toWorkgroup()[0].text).toContain("@privacy_prize");
+      expect(toAdmin().filter((m) => m.text === toWorkgroup()[0].text)).toHaveLength(1);
       await expect.poll(() => toGroup().some((m) => /🎲 63 ➔ <b>64<\/b>/.test(m.text))).toBe(true);
       expect(
         toGroup().some((m) =>

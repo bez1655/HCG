@@ -83,6 +83,7 @@ import {
   rememberUser as rememberTelegramUser,
   persist as saveTelegramUsers,
   sendGroupMessage,
+  sendRollReportToWorkgroup,
   type SentMessage,
 } from "./src/telegram/notifier";
 import { verifyInitData, normaliseHandle } from "./src/telegram/initData";
@@ -1134,7 +1135,7 @@ function flushRollReport(player: Player, force = false): void {
   /*
    * В отчёте — и псевдоним, и настоящий хендл.
    *
-   * Отчёт видит только администратор, и ему нужны оба: по псевдониму он
+   * Отчёт видят только администраторы и закрытая рабочая группа. По псевдониму администратор
    * узнаёт игрока на доске, по хендлу — пишет ему в Telegram.
    */
   const alias = shownName(player);
@@ -1146,7 +1147,7 @@ function flushRollReport(player: Player, force = false): void {
   });
   if (text) {
     void sendTelegramMessageToAdmin(text);
-    // Full prize summary is private; the group receives only sanitized movement history.
+    void sendRollReportToWorkgroup(text);
   }
 }
 

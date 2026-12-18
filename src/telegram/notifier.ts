@@ -208,9 +208,21 @@ export async function clearButtons(target: SentMessage, newText?: string): Promi
   }
 }
 
+/** Full operational reports go only to the explicitly configured admin workgroup. */
+function reportWorkgroupId(): string | undefined {
+  const id = telegramConfig.reportWorkgroupId;
+  return id && /^-[1-9]\d{0,15}$/.test(id) && Number.isSafeInteger(Number(id)) ? id : undefined;
+}
+
+export async function sendRollReportToWorkgroup(text: string): Promise<void> {
+  const id = reportWorkgroupId();
+  if (id) await sendMessage(id, text);
+}
+
 /** Broadcast to the configured group chat, when there is one. */
 export async function sendGroupMessage(text: string): Promise<void> {
-  if (telegramConfig.groupChatId) await sendMessage(telegramConfig.groupChatId, text);
+  const publicGroup = telegramConfig.groupChatId;
+  if (publicGroup && publicGroup !== reportWorkgroupId()) await sendMessage(publicGroup, text);
 }
 
 /** Send by username, falling back to the raw handle when unmapped. */
