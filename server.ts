@@ -1,4 +1,5 @@
 import { logsForPlayers } from "./src/game/publicLog.server";
+import type { SkinUpdateAck } from "./src/game/skins";
 import fs from "fs";
 import express from "express";
 import http from "http";
@@ -9,7 +10,7 @@ import { CellType, GameState, Player, Cell, ChatMessage, GameLog } from "./src/t
 import crypto from "crypto";
 import { hashPassword, verifyPassword, escapeHtml, generatePassword } from "./src/utils/security";
 import * as firestore from "./src/persistence/firestore";
-import { atomicWrite, ensureDir } from "./src/persistence/files";
+import { atomicWrite, atomicWriteSyncChecked, ensureDir } from "./src/persistence/files";
 import { choosePersistedState } from "./src/persistence/chooseState";
 import { resolveMove, isMilestone, isDropBoxCell, startCellForMove } from "./src/game/rules";
 import {
@@ -24,7 +25,13 @@ import { keepBetterPrize, isBlockingShopPrize } from "./src/game/prizes";
 import { generateDropBoxOptions, issueDropCoupon } from "./src/game/dropBoxes.server";
 import { playerForViewer, visiblePlayerId } from "./src/game/publicPlayer.server";
 import { cryptoDice } from "./src/game/rpgRng";
-import { getSkinBySrc } from "./src/game/skins";
+import {
+  CYBER_SKINS,
+  getSkinBySrc,
+  normalizeChipImage,
+  normalizeSkinColor,
+  parseAppearancePatch,
+} from "./src/game/skins";
 import { pickAlias, publicName, isHorrorAlias, takenHorrorNames } from "./src/game/aliases";
 import { findMentions } from "./src/game/mentions";
 import {
@@ -271,7 +278,6 @@ initAccessJournal(
 );
 
 /** Сколько моделей фишек лежит в public/chips/. */
-const CHIP_COUNT = 13;
 
 /**
  * Выдать игроку фишку, по возможности не занятую другими.
@@ -285,18 +291,10 @@ const CHIP_COUNT = 13;
  * случайному выбору — это честнее, чем отказать в регистрации.
  */
 function getRandomChipImage(taken: Iterable<string | undefined> = []): string {
-  const used = new Set(taken);
-  const free: string[] = [];
-
-  for (let i = 1; i <= CHIP_COUNT; i++) {
-    const chip = `/chips/chip_${i}.svg`;
-    if (!used.has(chip)) free.push(chip);
-  }
-
-  const pool =
-    free.length > 0
-      ? free
-      : Array.from({ length: CHIP_COUNT }, (_, i) => `/chips/chip_${i + 1}.svg`);
+  const used = new Set(Array.from(taken, normalizeChipImage));
+  const catalog = CYBER_SKINS.map((skin) => skin.src);
+  const free = catalog.filter((chip) => !used.has(chip));
+  const pool = free.length > 0 ? free : catalog;
   return pool[crypto.randomInt(0, pool.length)];
 }
 
@@ -1644,6 +1642,41 @@ async function saveState() {
   }
 }
 
+/**
+ * Acknowledge a single player edit only after the local recovery copy is saved.
+ * Cloud replication remains debounced; revision ordering protects this newer
+ * local snapshot on restart if the remote copy has not caught up yet.
+ */
+function persistPlayerEdit(player: Player, patch: Partial<Player>, entry?: GameLog): boolean {
+  const revision = (gameState.revision ?? 0) + 1;
+  const updatedAt = Date.now();
+  try {
+    atomicWriteSyncChecked(
+      STATE_FILE,
+      JSON.stringify({
+        ...gameState,
+        revision,
+        updatedAt,
+        players: gameState.players.map((candidate) =>
+          candidate.id === player.id ? { ...candidate, ...patch } : candidate
+        ),
+        logs: entry ? [entry, ...gameState.logs].slice(0, MAX_LOGS_IN_STATE) : gameState.logs,
+        calibrationMode: false,
+        selectedCalibrationCellId: null,
+      })
+    );
+  } catch (error) {
+    log.error("Player edit not saved", errorContext(error));
+    return false;
+  }
+  Object.assign(player, patch);
+  gameState.revision = revision;
+  gameState.updatedAt = updatedAt;
+  if (entry) addLog(entry);
+  void saveState();
+  return true;
+}
+
 async function start() {
   log.info("Initializing persistent state");
 
@@ -1755,13 +1788,17 @@ async function start() {
   if (gameState && gameState.players) {
     let chipAssigned = false;
     gameState.players.forEach((p) => {
-      if (!p.chipImage) {
+      const canonical = normalizeChipImage(p.chipImage);
+      if (canonical && canonical !== p.chipImage) {
+        p.chipImage = canonical;
+        chipAssigned = true;
+      } else if (!p.chipImage) {
         p.chipImage = getRandomChipImage(takenChips());
         chipAssigned = true;
       }
     });
     if (chipAssigned) {
-      log.info("Chips: Assigned random chip model images to players missing chipImage.");
+      log.info("Chips: Normalized legacy paths and assigned missing chip images.");
     }
   }
 
@@ -3214,14 +3251,34 @@ async function start() {
         (p.alias || "").toLowerCase() === needleLower
     );
     if (!player) return res.status(404).json({ error: "Игрок не найден." });
-    const oldCell = player.cell;
-    player.cell = cell;
-    addLog({
-      id: "admin_cell_" + Date.now(),
-      message: `🛠️ Админ переставил ${shownName(player)}: ${oldCell} ➔ ${cell}.`,
-      timestamp: new Date().toLocaleTimeString(),
-      type: "admin",
+    const parsed = validate(updatePlayerSchema, {
+      id: player.id,
+      cell,
+      name: req.body?.name,
+      chipImage: req.body?.chipImage,
+      color: req.body?.color,
     });
+    const appearance = parsed.ok ? parseAppearancePatch(parsed.data) : null;
+    if (!parsed.ok || !appearance) {
+      return res
+        .status(400)
+        .json({ error: "Некорректные данные игрока: проверьте модель, цвет и имя." });
+    }
+    const oldCell = player.cell;
+    const updated = {
+      cell,
+      ...appearance,
+      ...(parsed.data.name ? { name: parsed.data.name } : {}),
+    };
+    const entry: GameLog = {
+      id: "admin_cell_" + Date.now(),
+      message: `🛠️ Админ изменил параметры ${shownName(player)}: ${oldCell} ➔ ${cell}.`,
+      timestamp: new Date().toLocaleString("ru-RU"),
+      type: "admin",
+    };
+    if (!persistPlayerEdit(player, updated, entry)) {
+      return res.status(503).json({ error: "Не удалось записать изменения. Повторите попытку." });
+    }
     if (oldCell !== cell) {
       recordPlayerMove(player, {
         kind: "admin",
@@ -3231,7 +3288,6 @@ async function start() {
         note: "админ переставил фишку",
       });
     }
-    saveState();
     broadcastState();
     return res.json({ success: true, playerId: player.id, cell, oldCell });
   });
@@ -3384,7 +3440,9 @@ async function start() {
         if (!existingPlayer.chipImage) {
           existingPlayer.chipImage = getRandomChipImage(takenChips());
         }
-        if (color) existingPlayer.color = color;
+        if (!normalizeSkinColor(existingPlayer.color)) {
+          existingPlayer.color = normalizeSkinColor(color) ?? "#00ffaa";
+        }
         if (claimedTgId && !existingPlayer.telegramId) existingPlayer.telegramId = claimedTgId;
         saveState();
         const loginAdmin = isAdminPlayer(existingPlayer);
@@ -4301,37 +4359,40 @@ async function start() {
         return;
       }
       const updated = parsed.data;
+      const appearance = parseAppearancePatch(updated);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       const p = gameState.players.find((pl) => pl.id === updated.id);
       if (!p) {
         socket.emit("error", "Игрок не найден.");
         return;
       }
-      {
-        const oldCell = p.cell;
-        p.cell = Math.min(64, Math.max(0, Math.floor(Number(updated.cell))));
-        if (updated.color && /^#[0-9A-Fa-f]{6}$/.test(updated.color)) p.color = updated.color;
-        if (updated.name) p.name = updated.name;
-        if (updated.chipImage) p.chipImage = updated.chipImage;
-
-        addLog({
+      const oldCell = p.cell;
+      const cell = Math.min(64, Math.max(0, Math.floor(Number(updated.cell))));
+      const patch = { cell, ...appearance, ...(updated.name ? { name: updated.name } : {}) };
+      if (
+        !persistPlayerEdit(p, patch, {
           id: "admin_upd_" + Date.now(),
-          message: `🛠️ Админ изменил параметры ${shownName(p)}: Клетка: ${oldCell} ➔ ${p.cell}.`,
-          timestamp: new Date().toLocaleString("ru-RU"),
+          message: `🛠️ Админ изменил параметры ${shownName(p)}: Клетка: ${oldCell} ➔ ${cell}.`,
+          timestamp: new Date().toLocaleTimeString("ru-RU"),
           type: "admin",
-        });
-        if (oldCell !== p.cell) {
-          recordPlayerMove(p, {
-            kind: "admin",
-            fromCell: oldCell,
-            toCell: p.cell,
-            steps: null,
-            note: "админ переставил фишку",
-          });
-        }
-
-        saveState();
-        broadcastState();
+        })
+      ) {
+        socket.emit("error", "Не удалось записать изменения. Повторите попытку.");
+        return;
       }
+      if (oldCell !== cell) {
+        recordPlayerMove(p, {
+          kind: "admin",
+          fromCell: oldCell,
+          toCell: cell,
+          steps: null,
+          note: "админ переставил фишку",
+        });
+      }
+      broadcastState();
     });
 
     // Admin manual register player
@@ -4343,6 +4404,11 @@ async function start() {
         return;
       }
       const reg = parsedReg.data;
+      const appearance = parseAppearancePatch(reg);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       const playerId = "p_" + Date.now() + "_" + Math.floor(Math.random() * 100);
       const newPlayer: Player = {
         id: playerId,
@@ -4353,8 +4419,8 @@ async function start() {
         alias: pickAlias(takenAliases()),
         role: "player",
         cell: 0,
-        color: reg.color,
-        chipImage: reg.chipImage || getRandomChipImage(takenChips()),
+        color: appearance.color ?? reg.color,
+        chipImage: appearance.chipImage ?? getRandomChipImage(takenChips()),
         isOnline: false,
         lastRoll: null,
         skipNextTurn: false,
@@ -4638,45 +4704,34 @@ async function start() {
     });
 
     // Player update custom skin & neon aura color
-    socket.on("player:update_skin", (raw: unknown) => {
-      const targetId = authPlayerId;
-      if (!targetId) {
-        socket.emit("error", "Вы не авторизованы.");
-        return;
+    socket.on("player:update_skin", (raw: unknown, ack?: (result: SkinUpdateAck) => void) => {
+      const reply = (result: SkinUpdateAck) => {
+        if (typeof ack === "function") ack(result);
+        else if (result.ok === false) socket.emit("error", result.error);
+      };
+      const player = gameState.players.find((p) => p.id === authPlayerId && p.role === "player");
+      if (!player) return reply({ ok: false, error: "Вы не авторизованы как игрок." });
+      const appearance = parseAppearancePatch(raw);
+      if (!appearance || (!appearance.chipImage && !appearance.color)) {
+        return reply({ ok: false, error: "Некорректная модель фишки или цвет." });
       }
-      if (typeof raw !== "object" || raw === null) {
-        socket.emit("error", "Неверный формат данных.");
-        return;
+      const changed =
+        (appearance.chipImage !== undefined && appearance.chipImage !== player.chipImage) ||
+        (appearance.color !== undefined && appearance.color !== player.color);
+      const skin = getSkinBySrc(appearance.chipImage ?? player.chipImage);
+      const entry: GameLog | undefined = changed
+        ? {
+            id: "skin_" + Date.now(),
+            message: `🎭 Игрок ${shownName(player)} обновил облик своей фишки: [${skin.name}]!`,
+            timestamp: new Date().toLocaleString("ru-RU"),
+            type: "system",
+          }
+        : undefined;
+      if (!persistPlayerEdit(player, appearance, entry)) {
+        return reply({ ok: false, error: "Не удалось записать облик. Повторите попытку." });
       }
-      const data = raw as { chipImage?: string; color?: string };
-      const p = gameState.players.find((pl) => pl.id === targetId);
-      if (!p) return;
-
-      let changed = false;
-      if (typeof data.chipImage === "string") {
-        const cleanPath = data.chipImage.split("?")[0];
-        if (/^\/chips\/chip_(1[0-3]|[1-9])\.svg$/.test(cleanPath)) {
-          p.chipImage = data.chipImage;
-          changed = true;
-        }
-      }
-
-      if (typeof data.color === "string" && /^#[0-9a-fA-F]{6}$/.test(data.color)) {
-        p.color = data.color;
-        changed = true;
-      }
-
-      if (changed) {
-        const skin = getSkinBySrc(p.chipImage);
-        addLog({
-          id: "skin_" + Date.now(),
-          message: `🎭 Игрок ${shownName(p)} обновил облик своей фишки: [${skin.icon} ${skin.name}]!`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-        saveState();
-        broadcastSlices("players", "logs");
-      }
+      if (changed) broadcastSlices("players", "logs");
+      return reply({ ok: true, chipImage: skin.src, color: player.color });
     });
 
     // Player update RPG hero class & avatar
@@ -4699,14 +4754,19 @@ async function start() {
       const p = gameState.players.find((pl) => pl.id === targetId);
       if (!p) return;
 
-      ensurePlayerRpg(p);
+      const appearance = parseAppearancePatch(raw);
+      if (!appearance) {
+        socket.emit("error", "Некорректная модель фишки или цвет.");
+        return;
+      }
       let changed = false;
+      const next = { ...p };
 
       // 1. Аватар героя
       if (typeof data.avatar === "string") {
         const cleanAvatar = data.avatar.split("?")[0];
         if (/^\/avatars\/(m|f)_[1-5]\.svg$/.test(cleanAvatar) || cleanAvatar.startsWith("http")) {
-          p.avatar = data.avatar;
+          next.avatar = data.avatar;
           changed = true;
         }
       }
@@ -4714,12 +4774,14 @@ async function start() {
       // 2. Класс героя и пересчет характеристик
       if (
         typeof data.characterClass === "string" &&
-        ["picker", "courier", "clerk", "analyst"].includes(data.characterClass)
+        ["picker", "courier", "clerk", "analyst"].includes(data.characterClass) &&
+        p.characterClass !== data.characterClass
       ) {
-        p.characterClass = data.characterClass as any;
-        const baseStats = CLASS_STATS[p.characterClass!] || { str: 2, int: 2, lck: 2 };
-        const lvlBonus = Math.max(0, (p.characterLevel || 1) - 1);
-        p.characterStats = {
+        ensurePlayerRpg(next);
+        next.characterClass = data.characterClass as Player["characterClass"];
+        const baseStats = CLASS_STATS[next.characterClass!] || { str: 2, int: 2, lck: 2 };
+        const lvlBonus = Math.max(0, (next.characterLevel || 1) - 1);
+        next.characterStats = {
           str: baseStats.str + lvlBonus,
           int: baseStats.int + lvlBonus,
           lck: baseStats.lck + lvlBonus,
@@ -4727,30 +4789,28 @@ async function start() {
         changed = true;
       }
 
-      // 3. Фишка
-      if (typeof data.chipImage === "string") {
-        const cleanPath = data.chipImage.split("?")[0];
-        if (/^\/chips\/chip_(1[0-3]|[1-9])\.svg$/.test(cleanPath)) {
-          p.chipImage = data.chipImage;
-          changed = true;
-        }
-      }
-
-      // 4. Неоновый цвет
-      if (typeof data.color === "string" && /^#[0-9a-fA-F]{6}$/.test(data.color)) {
-        p.color = data.color;
+      // 3–4. Внешность не должна пересчитывать RPG-характеристики.
+      if (
+        (appearance.chipImage !== undefined && appearance.chipImage !== p.chipImage) ||
+        (appearance.color !== undefined && appearance.color !== p.color)
+      ) {
+        Object.assign(next, appearance);
         changed = true;
       }
 
       if (changed) {
-        const classTitle = CLASS_LABEL[p.characterClass || "picker"] || "Герой";
-        addLog({
-          id: "hero_" + Date.now(),
-          message: `⚡ Игрок ${shownName(p)} обновил профиль героя: класс [${classTitle}], Ур. ${p.characterLevel || 1}!`,
-          timestamp: new Date().toLocaleTimeString(),
-          type: "system",
-        });
-        saveState();
+        const classTitle = CLASS_LABEL[next.characterClass || "picker"] || "Герой";
+        if (
+          !persistPlayerEdit(p, next, {
+            id: "hero_" + Date.now(),
+            message: `⚡ Игрок ${shownName(next)} обновил профиль героя: класс [${classTitle}], Ур. ${next.characterLevel || 1}!`,
+            timestamp: new Date().toLocaleTimeString(),
+            type: "system",
+          })
+        ) {
+          socket.emit("error", "Не удалось записать профиль. Повторите попытку.");
+          return;
+        }
         broadcastSlices("players", "logs");
       }
     });

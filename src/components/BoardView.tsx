@@ -1,3 +1,4 @@
+import type { SkinUpdateAck } from "../game/skins";
 import React, { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { GameState, Player, Cell, CellType, CharacterClass } from "../types";
@@ -74,7 +75,7 @@ interface BoardViewProps {
   onApprovePlayerTurn?: (pId: string, confirmBonus?: boolean, turns?: number) => void;
   onRejectPlayerTurn?: (pId: string) => void;
   onConsumeBonus?: (pId: string) => void;
-  onUpdateSkin?: (chipImage: string, color: string) => void;
+  onUpdateSkin?: (chipImage: string, color: string) => Promise<SkinUpdateAck>;
   onUpdateHero?: (data: {
     characterClass?: CharacterClass;
     avatar?: string;
