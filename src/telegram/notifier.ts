@@ -14,6 +14,7 @@ import { telegram as telegramConfig } from "../config/env";
 import { createLogger, errorContext } from "../utils/logger";
 import { callTelegram } from "./transport";
 import { loadTelegramAdminHandles } from "../auth/telegramAdmins";
+import { splitReport } from "../../bot/src/reportPayload";
 
 const log = createLogger("Telegram");
 
@@ -217,6 +218,19 @@ function reportWorkgroupId(): string | undefined {
 export async function sendRollReportToWorkgroup(text: string): Promise<void> {
   const id = reportWorkgroupId();
   if (id) await sendMessage(id, text);
+}
+
+/** Split once so both authorized destinations see the same ordered pages. */
+export async function sendFullRollReport(text: string): Promise<void> {
+  const pages = splitReport(text, true);
+  await Promise.allSettled([
+    (async () => {
+      for (const page of pages) await sendToAdmin(page);
+    })(),
+    (async () => {
+      for (const page of pages) await sendRollReportToWorkgroup(page);
+    })(),
+  ]);
 }
 
 /** Broadcast to the configured group chat, when there is one. */

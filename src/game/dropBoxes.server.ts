@@ -9,6 +9,7 @@ export function generateDropBoxOptions(): DropBoxOption[] {
       title: `Скидка ${discount}% в Hapstore`,
       description: `Купон на скидку ${discount}% при покупке в магазине!`,
       type: "promo" as const,
+      discountPercent: discount,
     };
   });
 }
