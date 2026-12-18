@@ -40,6 +40,9 @@ const ADMIN_PASSWORD = "E2eAdminPassword2026";
 
 const ADMIN_HANDLE = "e2e_boss";
 const ADMIN_CHAT = 111;
+const INFO_REPORT_CHAT = -1001234567890;
+const INFO_HANDLE = "e2e_info_rookie";
+const INFO_COUPON = "HAP-" + "A".repeat(32);
 const PLAYER_HANDLE = "e2e_rookie";
 const PLAYER_CHAT = 222;
 const PLAYER_TG_ID = 987001;
@@ -220,6 +223,41 @@ function messagesTo(chatId: number, since = 0): SentMessage[] {
 beforeAll(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hcg-bot-e2e-"));
 
+  fs.writeFileSync(
+    path.join(dataDir, "game-state-persistent.json"),
+    JSON.stringify({
+      players: [
+        {
+          id: "p_info_fixture",
+          name: `@${INFO_HANDLE}`,
+          role: "player",
+          cell: 0,
+          color: "#00ffaa",
+          isOnline: false,
+          lastRoll: null,
+          skipNextTurn: false,
+          prizeLog: [
+            {
+              at: Date.UTC(2026, 11, 11, 12, 0, 5),
+              name: "Скидка 15% в Hapstore",
+              extra: INFO_COUPON,
+              redeemed: false,
+            },
+          ],
+        },
+      ],
+      cells: [],
+      currentPlayerId: null,
+      turnRequestUserId: null,
+      turnStatus: "idle",
+      chatMessages: [],
+      logs: [],
+      boardImage: null,
+      calibrationMode: false,
+      selectedCalibrationCellId: null,
+    })
+  );
+
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.pbkdf2Sync(ADMIN_PASSWORD, salt, 100000, 32, "sha256").toString("hex");
 
@@ -276,6 +314,7 @@ beforeAll(async () => {
       GAME_SERVER_URL: GAME_URL,
       WEB_APP_URL: GAME_URL,
       TELEGRAM_ADMIN_USERNAME: `@${ADMIN_HANDLE}`,
+      TELEGRAM_INFO_REPORT_CHAT_ID: String(INFO_REPORT_CHAT),
       DATA_DIR: dataDir,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -688,5 +727,99 @@ describe("bot: help depends on who is asking", () => {
     // Свои команды при этом на месте.
     expect(help!.text).toContain("/register");
     expect(help!.text).toContain("/play");
+  });
+});
+
+describe("bot: /info player history", () => {
+  const infoHandle = INFO_HANDLE;
+  function infoUpdate(from: Parameters<typeof textUpdate>[1]) {
+    const update = textUpdate(`/info @${infoHandle}`, from);
+    update.message.entities = [{ offset: 0, length: "/info".length, type: "bot_command" }];
+    return update;
+  }
+  beforeAll(async () => {
+    const res = await fetch(`${GAME_URL}/api/admin/state`, {
+      headers: { "X-Internal-Token": INTERNAL_SECRET },
+    });
+    const data = await res.json();
+    const p = data.players.find((p: any) => p.name === `@${infoHandle}`);
+    expect(p).toBeTruthy();
+    const at = Date.UTC(2026, 11, 11, 12);
+    const rows = Array.from({ length: 95 }, (_, i) => ({
+      playerId: p.id,
+      kind: "roll",
+      fromCell: 0,
+      toCell: 6,
+      steps: 6,
+      note: "HAP-SECRET",
+      moveId: `e2e-info-${i}`,
+      at: at + i,
+      ...(i === 0 ? { prize: { at, name: "МАЛЫЙ КРИСТАЛЛ", cellId: 6 } } : {}),
+    }));
+    fs.appendFileSync(
+      path.join(dataDir, "player-moves.jsonl"),
+      rows.map((r) => JSON.stringify(r)).join("\n") + "\n"
+    );
+  });
+
+  it("does not expose the DTO through unauthenticated HTTP", async () => {
+    const res = await fetch(`${GAME_URL}/api/admin/player-info?target=${infoHandle}`);
+    expect(res.status).toBe(403);
+  });
+
+  it("marks the private report as non-cacheable", async () => {
+    const res = await fetch(`${GAME_URL}/api/admin/player-info?target=${infoHandle}`, {
+      headers: { "X-Internal-Token": INTERNAL_SECRET },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("keeps all DM pages in DM, including issued coupon details", async () => {
+    const start = sent.length;
+    await deliver(infoUpdate({ ...ADMIN, id: ADMIN_CHAT }), 1800);
+    const pages = messagesTo(ADMIN_CHAT, start);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(messagesTo(INFO_REPORT_CHAT, start)).toEqual([]);
+    const text = pages.map((m) => m.text).join("");
+    expect(text).toContain("Ход №95");
+    expect(text).toContain("ПОЛОВИНА КРИСТАЛЛА");
+    expect(text).toContain(INFO_COUPON);
+    expect(text).toContain("скидка 15%");
+    expect(text).not.toContain("HAP-SECRET");
+    expect(pages.every((m) => m.text.length <= 3500)).toBe(true);
+  });
+
+  it("answers only in the configured workgroup, not any other group", async () => {
+    let start = sent.length;
+    let update = infoUpdate(PLAYER);
+    update.message.chat = { id: INFO_REPORT_CHAT, type: "supergroup" };
+    await deliver(update, 1800);
+    const pages = messagesTo(INFO_REPORT_CHAT, start);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.map((m) => m.text).join("")).toContain(INFO_COUPON);
+    expect(messagesTo(ADMIN_CHAT, start)).toEqual([]);
+
+    start = sent.length;
+    update = infoUpdate(ADMIN);
+    update.message.chat = { id: -321, type: "group" };
+    await deliver(update);
+    expect(
+      messagesTo(-321, start)
+        .map((m) => m.text)
+        .join(" ")
+    ).not.toContain(INFO_COUPON);
+    expect(messagesTo(INFO_REPORT_CHAT, start)).toEqual([]);
+  });
+
+  it("does not give a non-admin a private report", async () => {
+    const start = sent.length;
+    await deliver(infoUpdate({ ...PLAYER, id: PLAYER_CHAT }));
+    expect(
+      messagesTo(PLAYER_CHAT, start)
+        .map((m) => m.text)
+        .join(" ")
+    ).not.toContain(INFO_COUPON);
+    expect(messagesTo(INFO_REPORT_CHAT, start)).toEqual([]);
   });
 });
