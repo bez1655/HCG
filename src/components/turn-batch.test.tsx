@@ -176,16 +176,25 @@ describe("игрок видит остаток пачки", () => {
   });
 });
 
+function renderSelectedPlayer(ui: React.ReactElement, player: Player) {
+  const view = render(ui);
+  const search = view.getByRole("searchbox", { name: "Поиск игрока" });
+  fireEvent.change(search, { target: { value: player.name } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  return view;
+}
+
 describe("администратор выдаёт несколько ходов", () => {
   it("одобряет ровно то количество, которое просил игрок", () => {
     const onApprovePlayerTurn = vi.fn();
     const p = makePlayer({ turnRequested: true, turnsRequested: 3 });
-    const { getByTitle } = render(
+    const { getByTitle } = renderSelectedPlayer(
       <AdminConsole
         {...adminProps}
         gameState={makeState([p])}
         onApprovePlayerTurn={onApprovePlayerTurn}
-      />
+      />,
+      p
     );
 
     fireEvent.click(getByTitle("Одобрить 3 хода — без ограничения по времени"));
@@ -195,12 +204,13 @@ describe("администратор выдаёт несколько ходов"
   it("позволяет изменить количество перед одобрением", () => {
     const onApprovePlayerTurn = vi.fn();
     const p = makePlayer({ turnRequested: true, turnsRequested: 1 });
-    const { getByTitle, getAllByLabelText } = render(
+    const { getByTitle, getAllByLabelText } = renderSelectedPlayer(
       <AdminConsole
         {...adminProps}
         gameState={makeState([p])}
         onApprovePlayerTurn={onApprovePlayerTurn}
-      />
+      />,
+      p
     );
 
     fireEvent.click(getAllByLabelText("Больше ходов")[0]);
@@ -214,12 +224,13 @@ describe("администратор выдаёт несколько ходов"
     // Второй способ из задачи: администратор открывает броски сам.
     const onApprovePlayerTurn = vi.fn();
     const p = makePlayer(); // ход не запрошен
-    const { getByTitle, getAllByLabelText } = render(
+    const { getByTitle, getAllByLabelText } = renderSelectedPlayer(
       <AdminConsole
         {...adminProps}
         gameState={makeState([p])}
         onApprovePlayerTurn={onApprovePlayerTurn}
-      />
+      />,
+      p
     );
 
     fireEvent.click(getAllByLabelText("Больше ходов")[0]);
@@ -231,12 +242,13 @@ describe("администратор выдаёт несколько ходов"
   it("не даёт опустить количество ниже одного", () => {
     const onApprovePlayerTurn = vi.fn();
     const p = makePlayer();
-    const { getByTitle, getAllByLabelText } = render(
+    const { getByTitle, getAllByLabelText } = renderSelectedPlayer(
       <AdminConsole
         {...adminProps}
         gameState={makeState([p])}
         onApprovePlayerTurn={onApprovePlayerTurn}
-      />
+      />,
+      p
     );
 
     fireEvent.click(getAllByLabelText("Меньше ходов")[0]);
@@ -257,12 +269,13 @@ describe("администратор выдаёт несколько ходов"
       turnApprovedUntil: Date.now() + 12 * 60 * 60 * 1000,
       turnsApproved: 4,
     });
-    const { getByText } = render(
+    const { getByText } = renderSelectedPlayer(
       <AdminConsole
         {...adminProps}
         gameState={makeState([p])}
         onApprovePlayerTurn={onApprovePlayerTurn}
-      />
+      />,
+      p
     );
 
     fireEvent.click(getByText("Задать"));
@@ -275,7 +288,10 @@ describe("администратор выдаёт несколько ходов"
       turnApprovedUntil: Date.now() + 12 * 60 * 60 * 1000,
       turnsApproved: 4,
     });
-    const { container } = render(<AdminConsole {...adminProps} gameState={makeState([p])} />);
+    const { container } = renderSelectedPlayer(
+      <AdminConsole {...adminProps} gameState={makeState([p])} />,
+      p
+    );
     expect(container.textContent).toContain("Одобрено: 4 хода");
   });
 });

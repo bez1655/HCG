@@ -1,3 +1,4 @@
+import { registerCouponCommands } from "./couponCommands.js";
 import { Telegraf, Markup, type Context } from "telegraf";
 import fs from "fs";
 import path from "path";
@@ -117,7 +118,10 @@ export const asyncQueue = new TelegramAsyncQueue(bot, 40, (err) => {
 });
 
 bot.catch(async (err: any, ctx) => {
-  console.error(`[HCG bot] Polling/update error in context ${ctx?.updateType}:`, err?.message || err);
+  console.error(
+    `[HCG bot] Polling/update error in context ${ctx?.updateType}:`,
+    err?.message || err
+  );
   const errMsg = String(err?.message || err);
   if (
     errMsg.includes("ETIMEDOUT") ||
@@ -431,7 +435,10 @@ async function replyHeroCard(ctx: Context): Promise<void> {
   }
   const registered = await isRegistered(from.username, from.id);
   if (!registered) {
-    await ctx.reply("Сначала /register — герой появляется после записи в игру.", playerKeyboard(false));
+    await ctx.reply(
+      "Сначала /register — герой появляется после записи в игру.",
+      playerKeyboard(false)
+    );
     return;
   }
   try {
@@ -521,6 +528,7 @@ const ADMIN_HELP_TEXT =
   "/update [что нового] — рассылка «обновление установлено» (только если сборка сервера = сборке бота)\n" +
   "/proxies — рабочие прокси с парсера\n" +
   "/prizes &lt;кого&gt; — кабинет призов игрока\n" +
+  "/redeem_coupon HAP-… — списать конкретный промокод после подтверждения\n" +
   "/redeem &lt;кого&gt; [промокод] — погасить бонус или скидочный купон игрока\n" +
   "/report — отчёт за день\n\n" +
   "<b>Контроль мультиаккаунтов и безопасность</b>\n" +
@@ -725,6 +733,7 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
       // Кнопка рядом со сводкой: чаще всего список нужен именно здесь.
       ...Markup.inlineKeyboard([
         [Markup.button.callback("📊 ВЫГРУЗИТЬ СПИСОК ИГРОКОВ", "export_players")],
+        [Markup.button.callback("Списать промокод", "hcg_coupon_help")],
       ]),
     });
 
@@ -806,7 +815,7 @@ async function sendPlayersExport(ctx: any) {
 bot.command("players", adminManager.middleware(), (ctx) => sendPlayersExport(ctx));
 
 bot.action("export_players", async (ctx) => {
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!(await adminManager.callbackAdminHandle(ctx))) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
   await ctx.answerCbQuery("Готовлю файл…");
@@ -828,10 +837,7 @@ bot.command("set_admin", adminManager.middleware(), async (ctx) => {
   const chatId = chatIdFor(handle);
   if (chatId) {
     try {
-      await asyncQueue.sendMessage(
-        chatId,
-        "👑 Вас назначили администратором HCG. Команды: /help"
-      );
+      await asyncQueue.sendMessage(chatId, "👑 Вас назначили администратором HCG. Команды: /help");
     } catch {
       /* they may have blocked the bot */
     }
@@ -839,7 +845,9 @@ bot.command("set_admin", adminManager.middleware(), async (ctx) => {
   return ctx.reply(
     `✅ Администратор <b>${escapeHtml(handle)}</b> добавлен.\n` +
       `<i>Игрокам этот хендл не показывается. Список виден только админам: /list_admins</i>` +
-      (chatId ? "" : "\n⚠️ Человек ещё не писал боту /start — команды дойдут после первого сообщения."),
+      (chatId
+        ? ""
+        : "\n⚠️ Человек ещё не писал боту /start — команды дойдут после первого сообщения."),
     { parse_mode: "HTML" }
   );
 });
@@ -968,7 +976,9 @@ bot.command("gift", adminManager.middleware(), async (ctx) => {
   }
 
   if (!item) {
-    return ctx.reply("Неизвестный предмет. Укажите shield (щит), dice (кубик) или magnet (магнит).");
+    return ctx.reply(
+      "Неизвестный предмет. Укажите shield (щит), dice (кубик) или magnet (магнит)."
+    );
   }
 
   const playerName = parts.slice(0, -1).join(" ");
@@ -1110,7 +1120,7 @@ bot.command("update", adminManager.middleware(), async (ctx) => {
   const custom = ctx.message.text.replace(/^\/update(@\S+)?\s*/i, "").trim();
   const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
 
-  let serverBuild = "";
+  let serverBuild: string;
   try {
     const h = await internalFetch("/healthz");
     const hd = (await h.json()) as { build?: string };
@@ -1266,7 +1276,9 @@ bot.command("prizes", adminManager.middleware(), async (ctx) => {
     return ctx.reply("Использование: /prizes <@хендл или Псевдоним>");
   }
   try {
-    const res = await internalFetch(`/api/admin/player-prizes?target=${encodeURIComponent(target)}`);
+    const res = await internalFetch(
+      `/api/admin/player-prizes?target=${encodeURIComponent(target)}`
+    );
     const data = (await res.json()) as { success?: boolean; html?: string; error?: string };
     if (!res.ok || !data.success) {
       return ctx.reply(`❌ ${escapeHtml(data.error || "нет данных")}`, { parse_mode: "HTML" });
@@ -1277,10 +1289,22 @@ bot.command("prizes", adminManager.middleware(), async (ctx) => {
   }
 });
 
+registerCouponCommands(
+  bot,
+  adminManager.middleware(),
+  async (ctx, next) => {
+    if (await adminManager.callbackAdminHandle(ctx)) return next();
+    return ctx.answerCbQuery("Только уполномоченный администратор.", { show_alert: true });
+  },
+  internalFetch
+);
+
 bot.command("redeem", adminManager.middleware(), async (ctx) => {
   const raw = ctx.message.text.replace(/^\/redeem(@\S+)?\s*/i, "").trim();
   if (!raw) {
-    return ctx.reply("Использование: /redeem <@хендл или Псевдоним> [промокод]\nПример: /redeem @ivan или /redeem @ivan HAP-ABC123");
+    return ctx.reply(
+      "Использование: /redeem <@хендл или Псевдоним> [промокод]\nПример: /redeem @ivan или /redeem @ivan HAP-ABC123"
+    );
   }
   const parts = raw.split(/\s+/);
   const target = parts[0];
@@ -1293,9 +1317,14 @@ bot.command("redeem", adminManager.middleware(), async (ctx) => {
     });
     const data = (await res.json()) as { success?: boolean; label?: string; error?: string };
     if (!res.ok || !data.success) {
-      return ctx.reply(`❌ ${escapeHtml(data.error || "не удалось погасить приз/купон")}`, { parse_mode: "HTML" });
+      return ctx.reply(`❌ ${escapeHtml(data.error || "не удалось погасить приз/купон")}`, {
+        parse_mode: "HTML",
+      });
     }
-    return ctx.reply(`✅ Приз/купон «<b>${escapeHtml(data.label || "")}</b>» игрока <b>${escapeHtml(target)}</b> успешно погашен!`, { parse_mode: "HTML" });
+    return ctx.reply(
+      `✅ Приз/купон «<b>${escapeHtml(data.label || "")}</b>» игрока <b>${escapeHtml(target)}</b> успешно погашен!`,
+      { parse_mode: "HTML" }
+    );
   } catch (e: any) {
     return ctx.reply(`⚠️ ${e.message}`);
   }
@@ -1372,7 +1401,8 @@ async function renderMultisSummary(ctx: any, edit = false) {
                 : a.status === "unregistered"
                   ? "⚠️ Не зарегистрирован"
                   : "🌐 Браузер";
-          const title = a.playerName || a.username || (a.telegramId ? `ID:${a.telegramId}` : "Гость");
+          const title =
+            a.playerName || a.username || (a.telegramId ? `ID:${a.telegramId}` : "Гость");
           html += `• <b>${escapeHtml(title)}</b> [${st}] (визитов: ${a.totalVisits})\n`;
         }
         html += `\n`;
@@ -1518,7 +1548,7 @@ bot.command("ip_journal", adminManager.middleware(), async (ctx) => {
 });
 
 bot.action("export_multis", async (ctx) => {
-  if (!adminManager.isAdmin(ctx.from?.username)) {
+  if (!(await adminManager.callbackAdminHandle(ctx))) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
   await ctx.answerCbQuery("Готовлю отчёт…");
@@ -1526,7 +1556,7 @@ bot.action("export_multis", async (ctx) => {
 });
 
 bot.action("export_ip_journal", async (ctx) => {
-  if (!adminManager.isAdmin(ctx.from?.username)) {
+  if (!(await adminManager.callbackAdminHandle(ctx))) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
   await ctx.answerCbQuery("Готовлю журнал…");
@@ -1534,7 +1564,7 @@ bot.action("export_ip_journal", async (ctx) => {
 });
 
 bot.action("refresh_multis", async (ctx) => {
-  if (!adminManager.isAdmin(ctx.from?.username)) {
+  if (!(await adminManager.callbackAdminHandle(ctx))) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
   await ctx.answerCbQuery("Обновляю…");
@@ -1542,7 +1572,7 @@ bot.action("refresh_multis", async (ctx) => {
 });
 
 bot.action(/whois_user:(.+)/, async (ctx) => {
-  if (!adminManager.isAdmin(ctx.from?.username)) {
+  if (!(await adminManager.callbackAdminHandle(ctx))) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
   const user = ctx.match[1];
@@ -1560,12 +1590,10 @@ bot.command("list_admins", adminManager.middleware(), async (ctx) => {
 // Admin Command /reload_admins
 bot.command("reload_admins", adminManager.middleware(), async (ctx) => {
   adminManager.reloadAdmins();
-  return ctx.reply(
-    `🔄 <b>Список обновлён</b>\n\n${escapeHtml(adminManager.describeAdmins())}`,
-    { parse_mode: "HTML" }
-  );
+  return ctx.reply(`🔄 <b>Список обновлён</b>\n\n${escapeHtml(adminManager.describeAdmins())}`, {
+    parse_mode: "HTML",
+  });
 });
-
 
 async function refreshHandlesFromTelegram(): Promise<{
   checked: number;
@@ -1626,8 +1654,7 @@ bot.command("sync_names", adminManager.middleware(), async (ctx) => {
   await ctx.reply("Обновляю @ники из Telegram…");
   try {
     const r = await refreshHandlesFromTelegram();
-    const body =
-      r.lines.length > 0 ? "\n\n" + r.lines.slice(0, 30).join("\n") : "\nИзменений нет.";
+    const body = r.lines.length > 0 ? "\n\n" + r.lines.slice(0, 30).join("\n") : "\nИзменений нет.";
     return ctx.reply(
       `🔄 Проверено: <b>${r.checked}</b>\nОбновлено: <b>${r.renamed}</b>\nПропущено: <b>${r.skipped}</b>${body}`,
       { parse_mode: "HTML" }
@@ -1650,9 +1677,9 @@ bot.command("sync_names", adminManager.middleware(), async (ctx) => {
  */
 bot.action(/approve_reg:(.+)/, async (ctx) => {
   const targetUser = normaliseHandle(ctx.match[1]);
-  const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+  const adminName = await adminManager.callbackAdminHandle(ctx);
 
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!adminName) {
     return ctx.answerCbQuery("⛔ Только админ может утверждать регистрацию!", { show_alert: true });
   }
 
@@ -1690,7 +1717,9 @@ bot.action(/approve_reg:(.+)/, async (ctx) => {
     const recipient = data.chatId ?? chatIdFor(targetUser) ?? targetUser;
     let delivered = true;
     try {
-      const playBtn = getWebAppUrl() ? Markup.inlineKeyboard([[Markup.button.webApp("🎮 ИГРАТЬ", getWebAppUrl())]]) : {};
+      const playBtn = getWebAppUrl()
+        ? Markup.inlineKeyboard([[Markup.button.webApp("🎮 ИГРАТЬ", getWebAppUrl())]])
+        : {};
       await asyncQueue.sendMessage(
         recipient,
         credentialsMessage(targetUser, data.password || ""),
@@ -1723,9 +1752,9 @@ bot.action(/approve_reg:(.+)/, async (ctx) => {
 /** ОТКАЗАТЬ. Drops the queued request; nothing is created. */
 bot.action(/reject_reg:(.+)/, async (ctx) => {
   const targetUser = normaliseHandle(ctx.match[1]);
-  const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+  const adminName = await adminManager.callbackAdminHandle(ctx);
 
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!adminName) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
@@ -1793,9 +1822,9 @@ export function pluralizeTurns(count: number): string {
 
 bot.action(/approve_turn:(.+)/, async (ctx) => {
   const { playerId, turns } = splitTurnPayload(ctx.match[1]);
-  const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+  const adminName = await adminManager.callbackAdminHandle(ctx);
 
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!adminName) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
@@ -1806,9 +1835,9 @@ bot.action(/approve_turn:(.+)/, async (ctx) => {
 // over in real life, so the prize-control block can be released.
 bot.action(/approve_turn_bonus:(.+)/, async (ctx) => {
   const { playerId, turns } = splitTurnPayload(ctx.match[1]);
-  const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+  const adminName = await adminManager.callbackAdminHandle(ctx);
 
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!adminName) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
@@ -1909,9 +1938,9 @@ async function handleTurnApproval(
 
 bot.action(/reject_turn:(.+)/, async (ctx) => {
   const { playerId } = splitTurnPayload(ctx.match[1]);
-  const adminName = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+  const adminName = await adminManager.callbackAdminHandle(ctx);
 
-  if (!adminManager.isAdmin(ctx.from.username)) {
+  if (!adminName) {
     return ctx.answerCbQuery("⛔ Только админ!", { show_alert: true });
   }
 
@@ -1966,9 +1995,7 @@ bot.action(/reject_turn:(.+)/, async (ctx) => {
 export async function sendDirectMessageToUser(username: string, message: string) {
   loadTelegramUsers();
   const formatted = normaliseHandle(username);
-  const chatId =
-    telegramUsers[formatted] ||
-    telegramUsers[`id:${username}`];
+  const chatId = telegramUsers[formatted] || telegramUsers[`id:${username}`];
 
   if (chatId) {
     await asyncQueue.sendMessage(chatId, message);
@@ -2321,11 +2348,14 @@ if (BOT_TOKEN) {
         clearTimeout(watchdog);
         console.log("🤖 Telegram Bot started successfully via Long Polling!");
         console.log("[Config]", JSON.stringify(describeBotConfig(), null, 2));
-        const handleTimer = setInterval(() => {
-          void refreshHandlesFromTelegram().catch((e) =>
-            console.warn("[HCG bot] handle refresh failed:", e?.message || e)
-          );
-        }, 6 * 60 * 60 * 1000);
+        const handleTimer = setInterval(
+          () => {
+            void refreshHandlesFromTelegram().catch((e) =>
+              console.warn("[HCG bot] handle refresh failed:", e?.message || e)
+            );
+          },
+          6 * 60 * 60 * 1000
+        );
         handleTimer.unref?.();
       })
       .catch((err) => {

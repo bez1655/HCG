@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { StrictMode } from "react";
 import fs from "node:fs";
 import path from "node:path";
 import { render, cleanup, act } from "@testing-library/react";
@@ -66,14 +67,36 @@ describe("DiceRoll renders and finishes", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
-  it("still reports when unmounted mid-roll", () => {
+  it("still reports when unmounted mid-roll", async () => {
     // Otherwise the parent waits forever for a callback that can never come,
     // and isRolling stays true with no overlay on screen.
     const onDone = vi.fn();
     const { unmount } = render(<DiceRoll result={5} onDone={onDone} />);
     act(() => vi.advanceTimersByTime(200));
-    unmount();
+    await act(async () => unmount());
     expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes once on schedule under StrictMode, using the latest callback", async () => {
+    const original = vi.fn();
+    const current = vi.fn();
+    const view = render(
+      <StrictMode>
+        <DiceRoll result={5} onDone={original} />
+      </StrictMode>
+    );
+    await act(async () => {});
+    expect(original).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1800));
+    view.rerender(
+      <StrictMode>
+        <DiceRoll result={5} onDone={current} />
+      </StrictMode>
+    );
+    expect(current).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(600));
+    expect(original).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledExactlyOnceWith(5);
   });
 
   it("switches from spinning to landed", () => {
@@ -113,7 +136,10 @@ describe("the overlay cannot stall the browser", () => {
   it("keeps the keyframes free of interpolation", () => {
     // Unique @keyframes names per roll meant the browser could never reuse a
     // parsed stylesheet. The CSS is now a constant.
-    const css = SOURCE.slice(SOURCE.indexOf("const CSS = `"), SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `")));
+    const css = SOURCE.slice(
+      SOURCE.indexOf("const CSS = `"),
+      SOURCE.indexOf("`;", SOURCE.indexOf("const CSS = `"))
+    );
     expect(css).not.toMatch(/@keyframes [\w-]*\$\{/);
     expect(css).not.toMatch(/\$\{(face|result|diceId|targetNumber)/);
   });
@@ -155,8 +181,8 @@ describe("the parent cannot get stuck", () => {
   const board = fs.readFileSync(path.join(__dirname, "BoardView.tsx"), "utf-8");
 
   it("mounts a fresh component per roll", () => {
-    expect(board).toMatch(/key=\{rollSessionRef\.current\}/);
-    expect(board).toMatch(/rollSessionRef\.current \+= 1/);
+    expect(board).toMatch(/key=\{rollAnimation\.id\}/);
+    expect(board).toMatch(/setRollAnimation\(\{ id, result: pendingRoll \}\)/);
   });
 
   it("keeps an independent timeout as a backstop", () => {

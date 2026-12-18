@@ -110,6 +110,7 @@ export default function App() {
   // Последняя ошибка от сервера. Показывается плашкой поверх игры вместо
   // alert(), который в Telegram блокирует всё приложение.
   const [serverError, setServerError] = useState<string | null>(null);
+  const [turnRequestAccepted, setTurnRequestAccepted] = useState(false);
 
   // Auth details
   const [userId, setUserId] = useState<string | null>(null);
@@ -119,6 +120,10 @@ export default function App() {
   // Explanation shown on the login form after a failed Telegram sign-in
   // (most often: the account is not registered yet).
   const [loginNotice, setLoginNotice] = useState<string>("");
+
+  useEffect(() => {
+    setTurnRequestAccepted(false);
+  }, [userId]);
 
   // Restore session from LocalStorage
   useEffect(() => {
@@ -379,6 +384,8 @@ export default function App() {
     document.addEventListener("visibilitychange", askResync);
     window.addEventListener("focus", askResync);
 
+    newSocket.on("turn:request_accepted", () => setTurnRequestAccepted(true));
+
     // Authoritative dice result from the server.
     newSocket.on("roll:result", (data: { steps: number }) => {
       if (typeof data?.steps === "number") {
@@ -413,9 +420,12 @@ export default function App() {
       });
     });
 
-    newSocket.on("dropbox:result", (data: { chosen: DropBoxOption; allOptions: DropBoxOption[] }) => {
-      setDropBoxResult(data);
-    });
+    newSocket.on(
+      "dropbox:result",
+      (data: { chosen: DropBoxOption; allOptions: DropBoxOption[] }) => {
+        setDropBoxResult(data);
+      }
+    );
 
     newSocket.on("encounter:available", (data: RpgEncounterSession) => {
       if (!data || !data.type) return;
@@ -445,9 +455,7 @@ export default function App() {
     // Connection restored: drop the stale "no connection" banner by itself,
     // the player should not have to tap it away or re-enter via the bot.
     newSocket.on("connect", () => {
-      setServerError((prev) =>
-        prev && /связ/i.test(prev) ? null : prev
-      );
+      setServerError((prev) => (prev && /связ/i.test(prev) ? null : prev));
     });
 
     newSocket.on("connect_error", (err: Error) => {
@@ -582,8 +590,7 @@ export default function App() {
     }
   }, [gameState, userId]);
 
-  const visibleScreen =
-    screen === "admin" && userRole !== "admin" ? "board" : screen;
+  const visibleScreen = screen === "admin" && userRole !== "admin" ? "board" : screen;
 
   // The server picks the dice value and replies with "roll:result".
   const handleRoll = (item?: "shield" | "loaded_dice" | "magnet") => {
@@ -904,6 +911,43 @@ export default function App() {
   return (
     <div className="h-[100dvh] w-full bg-[#060412] text-white overflow-hidden">
       <ToastManager socket={socket} />
+
+      {turnRequestAccepted && userRole === "player" && visibleScreen === "board" && (
+        <div
+          className="fixed inset-0 z-[290] flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setTurnRequestAccepted(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="turn-request-accepted-title"
+            className="w-full max-w-sm rounded-xl border border-[#00ffea]/60 bg-[#0b1623] p-5 text-center shadow-[0_0_30px_rgba(0,255,234,0.2)]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-3 text-3xl text-[#00ffea]" aria-hidden="true">
+              ✓
+            </div>
+            <h2
+              id="turn-request-accepted-title"
+              className="font-syne text-lg font-bold text-[#00ffea]"
+            >
+              ВАШ ЗАПРОС ПРИНЯТ
+            </h2>
+            <p className="mt-2 font-mono text-sm text-white">ОЖИДАЙТЕ ПОДТВЕРЖДЕНИЕ ОПЕРАТОРОМ</p>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setTurnRequestAccepted(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setTurnRequestAccepted(false);
+              }}
+              className="mt-5 w-full rounded border border-[#00ffea]/50 bg-[#00ffea]/10 p-3 font-mono text-xs font-bold text-[#00ffea]"
+            >
+              ПОНЯТНО
+            </button>
+          </div>
+        </div>
+      )}
 
       {serverError && (
         <div

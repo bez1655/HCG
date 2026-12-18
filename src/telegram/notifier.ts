@@ -228,11 +228,15 @@ export async function sendToAdmin(
   text: string,
   replyMarkup?: unknown
 ): Promise<SentMessage | null> {
-  const dataDir = usersFile ? path.dirname(usersFile) : (process.env.DATA_DIR || "./data");
+  const dataDir = usersFile ? path.dirname(usersFile) : process.env.DATA_DIR || "./data";
   const adminHandles = loadTelegramAdminHandles(dataDir, telegramConfig.adminUsername);
 
   if (adminHandles.size === 0 && telegramConfig.adminUsername) {
-    adminHandles.add(telegramConfig.adminUsername.toLowerCase().startsWith("@") ? telegramConfig.adminUsername.toLowerCase() : `@${telegramConfig.adminUsername.toLowerCase()}`);
+    adminHandles.add(
+      telegramConfig.adminUsername.toLowerCase().startsWith("@")
+        ? telegramConfig.adminUsername.toLowerCase()
+        : `@${telegramConfig.adminUsername.toLowerCase()}`
+    );
   }
 
   if (adminHandles.size === 0) {

@@ -62,7 +62,10 @@ export function classifyLogMessage(message: string): Omit<PlayerMove, "at" | "ti
     } else if (steps > 0 && final - steps >= 0) {
       fromCell = final - steps;
     }
-    const rest = message.slice((roll.index ?? 0) + roll[0].length).replace(/^[.\s]+/, "").trim();
+    const rest = message
+      .slice((roll.index ?? 0) + roll[0].length)
+      .replace(/^[.\s]+/, "")
+      .trim();
     return {
       kind: "roll",
       fromCell,
@@ -124,7 +127,10 @@ export function classifyLogMessage(message: string): Omit<PlayerMove, "at" | "ti
   };
 }
 
-export function logMentionsPlayer(message: string, player: Pick<Player, "id" | "name" | "alias">): boolean {
+export function logMentionsPlayer(
+  message: string,
+  player: Pick<Player, "id" | "name" | "alias">
+): boolean {
   if (!message) return false;
   if (player.alias && message.includes(player.alias)) return true;
   if (player.name && message.includes(player.name)) return true;
@@ -157,9 +163,7 @@ function parseLooseTime(stamp?: string): number {
   const asNum = Number(stamp);
   if (Number.isFinite(asNum) && asNum > 1e11) return asNum;
 
-  const ru = stamp.match(
-    /(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
-  );
+  const ru = stamp.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (ru) {
     const [, dd, mm, yyyy, hh = "0", min = "0", ss = "0"] = ru;
     const t = new Date(
@@ -290,21 +294,6 @@ function cellMovesToken(cell: Cell | undefined): number {
   }
   if (cell.type === "bonus" && cell.value > 0) return cell.value;
   return 0;
-}
-
-function reasonForJump(from: number, to: number, note: string, cells?: Cell[]): string {
-  const clean = (note || "").replace(/\s+/g, " ").trim();
-  if (/откат|смещение|ускорител|прыжок|телепорт/i.test(clean)) return clean.slice(0, 140);
-  const landed = cells?.find((c) => c.id === from);
-  const shift = cellMovesToken(landed);
-  if (shift) {
-    if (landed?.extra) return `эффект клетки: ${landed.extra}`;
-    if (landed?.name && !/^Клетка\s+\d+$/i.test(landed.name)) return `эффект: ${landed.name}`;
-  }
-  const delta = to - from;
-  if (delta > 0) return `сдвиг вперёд на ${delta}`;
-  if (delta < 0) return `сдвиг назад на ${Math.abs(delta)}`;
-  return "без сдвига";
 }
 
 /**

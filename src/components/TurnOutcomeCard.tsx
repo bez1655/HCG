@@ -67,7 +67,7 @@ export default function TurnOutcomeCard({ outcome, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [outcome, onClose]);
 
-  const tone = outcome ? TONE[outcome.tone] ?? TONE.neutral : TONE.neutral;
+  const tone = outcome ? (TONE[outcome.tone] ?? TONE.neutral) : TONE.neutral;
 
   return (
     <AnimatePresence>
@@ -172,7 +172,11 @@ export default function TurnOutcomeCard({ outcome, onClose }: Props) {
                 >
                   <div
                     className="font-black mb-0.5"
-                    style={{ fontSize: "18px", color: "#F5C542", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "18px",
+                      color: "#F5C542",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     🎁 {outcome.prize.name}
                   </div>

@@ -14,9 +14,9 @@ export default function InventoryBar({
   onToggleItem,
   disabled = false,
 }: InventoryBarProps) {
-  const diceCount = inventory.filter((i) => i === "loaded_dice").length || 2;
-  const magnetCount = inventory.filter((i) => i === "magnet").length || 2;
-  const shieldCount = inventory.filter((i) => i === "shield").length || 2;
+  const diceCount = inventory.filter((i) => i === "loaded_dice").length;
+  const magnetCount = inventory.filter((i) => i === "magnet").length;
+  const shieldCount = inventory.filter((i) => i === "shield").length;
 
   const items = [
     {
@@ -61,8 +61,8 @@ export default function InventoryBar({
       {/* 3 vertical cyber slots with icon on top and 2-line centered label */}
       <div className="flex flex-col gap-1.5 w-[76px]">
         {items.map((item) => {
-          const isActive = activeItem === item.id;
-          const isUsable = !disabled;
+          const isActive = activeItem === item.id && item.count > 0;
+          const isUsable = !disabled && item.count > 0;
 
           return (
             <button
@@ -74,7 +74,7 @@ export default function InventoryBar({
                 hapticSelection();
                 onToggleItem(item.id);
               }}
-              title={`${item.line1} ${item.line2} (×${item.count})`}
+              title={`${item.line1} ${item.line2} (×${item.count}). Выбранный предмет расходуется при броске, даже если эффект не сработал.`}
               className={`relative min-h-[66px] w-full p-1 flex flex-col items-center justify-center text-center rounded-xl transition-all duration-200 cursor-pointer ${
                 isActive
                   ? "bg-gradient-to-b from-[#08223f]/95 to-[#051122]/95 border-2 border-[#00f0ff] shadow-[0_0_20px_rgba(0,240,255,0.8)] scale-[1.03]"
@@ -105,10 +105,7 @@ export default function InventoryBar({
 
               {/* Count badge in corner */}
               <div className="absolute top-1 right-1 px-1 py-0.2 bg-black/80 rounded border border-white/20">
-                <span
-                  className="font-mono text-[8px] font-black"
-                  style={{ color: item.color }}
-                >
+                <span className="font-mono text-[8px] font-black" style={{ color: item.color }}>
                   ×{item.count}
                 </span>
               </div>

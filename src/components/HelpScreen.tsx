@@ -137,7 +137,10 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   border: `1px solid ${s.color}55`,
                 }}
               >
-                <div className="font-black leading-none" style={{ fontSize: "22px", color: s.color }}>
+                <div
+                  className="font-black leading-none"
+                  style={{ fontSize: "22px", color: s.color }}
+                >
                   {s.n}
                 </div>
                 <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", marginTop: 2 }}>
@@ -149,7 +152,10 @@ export default function HelpScreen({ cells, onClose }: Props) {
         </div>
 
         {/* Прокручиваемое содержимое */}
-        <div className="flex-1 overflow-y-auto px-4 pb-6" style={{ WebkitOverflowScrolling: "touch" }}>
+        <div
+          className="flex-1 overflow-y-auto px-4 pb-6"
+          style={{ WebkitOverflowScrolling: "touch" }}
+        >
           {sections.map((section) => (
             <section key={section.key} className="mb-5">
               <h2
@@ -219,7 +225,11 @@ export default function HelpScreen({ cells, onClose }: Props) {
           <section className="mb-5">
             <h2
               className="font-black tracking-[0.12em] mb-2.5 px-1"
-              style={{ fontSize: "20px", color: "#00FFAA", textShadow: "0 2px 10px rgba(0,0,0,0.95)" }}
+              style={{
+                fontSize: "20px",
+                color: "#00FFAA",
+                textShadow: "0 2px 10px rgba(0,0,0,0.95)",
+              }}
             >
               КИБЕР-СНАРЯЖЕНИЕ И ДРОП
             </h2>
@@ -234,20 +244,35 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   🛡️
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Щит «Файрвол»
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#00FFAA" }}>
-                    Поглощает штраф и откат назад! Нажмите на щит перед броском — при попадании на ловушку фишка останется на месте.
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#00FFAA" }}
+                  >
+                    Поглощает штраф и откат назад! Нажмите на щит перед броском — при попадании на
+                    ловушку фишка останется на месте.
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Панель инвентаря над кнопкой броска
                   </div>
                 </div>
@@ -262,20 +287,35 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   🎲
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Заряженный кубик
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#A855F7" }}>
-                    Гарантирует бросок на 5 или 6 клеток! Помогает быстро перепрыгнуть опасные сектора.
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#A855F7" }}
+                  >
+                    Гарантирует бросок на 5 или 6 клеток! Помогает быстро перепрыгнуть опасные
+                    сектора.
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Одноразовый чип из инвентаря
                   </div>
                 </div>
@@ -290,20 +330,35 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   🧲
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Неоновый магнит
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#06B6D4" }}>
-                    Дотягивает фишку на призовую клетку (Колба или Биткоин), если после броска не хватило ровно 1 шага! Нажмите на магнит перед броском.
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#06B6D4" }}
+                  >
+                    Дотягивает фишку на призовую клетку (Колба или Биткоин), если после броска не
+                    хватило ровно 1 шага! Нажмите на магнит перед броском.
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Активация в панели инвентаря перед броском
                   </div>
                 </div>
@@ -318,20 +373,35 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   📦
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Кибер-дроп (3 кейса)
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#F5C542" }}>
-                    Интерактивный выбор 1 из 3 кейсов: рывок вперёд (+2 или +3), скидочные купоны 10–15% в Hapstore или пополнение девайсов.
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#F5C542" }}
+                  >
+                    Интерактивный выбор 1 из 3 кейсов: рывок вперёд (+2 или +3), скидочные купоны
+                    10–15% в Hapstore или пополнение девайсов.
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Клетки 12, 28, 42, 53 (отмечены парящим ящиком)
                   </div>
                 </div>
@@ -346,20 +416,35 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   ✨
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Облик фишки и неон
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#D946EF" }}>
-                    13 кибер-моделей (Кибер-Дрон, Хакерский Череп, Кристалл и др.) и 6 неоновых цветов в разделе «Мой кабинет» → «Облик».
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#D946EF" }}
+                  >
+                    13 кибер-моделей (Кибер-Дрон, Хакерский Череп, Кристалл и др.) и 6 неоновых
+                    цветов в разделе «Мой кабинет» → «Облик».
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Кнопка «Мой кабинет» в верхнем углу экрана
                   </div>
                 </div>
@@ -374,20 +459,36 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   🔥
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Стрик удачи (Fever Mode)
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#FFD700" }}>
-                    Сделайте 3 успешных хода подряд без попадания на ловушки — включится режим Fever! Фишка засияет золотой неонаурой, а следующий ход принесёт удвоенную награду и бесплатный экстра-бросок!
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#FFD700" }}
+                  >
+                    Сделайте 3 успешных хода подряд без попадания на ловушки — включится режим
+                    Fever! Фишка засияет золотой неонаурой, а следующий ход принесёт удвоенную
+                    награду и бесплатный экстра-бросок!
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Автоматическая активация при стрике 3+ чистых ходов
                   </div>
                 </div>
@@ -402,20 +503,36 @@ export default function HelpScreen({ cells, onClose }: Props) {
                   backdropFilter: "blur(3px)",
                 }}
               >
-                <span className="flex-shrink-0" style={{ fontSize: "26px", lineHeight: 1.1 }} aria-hidden="true">
+                <span
+                  className="flex-shrink-0"
+                  style={{ fontSize: "26px", lineHeight: 1.1 }}
+                  aria-hidden="true"
+                >
                   🎁
                 </span>
                 <div className="min-w-0 flex-1">
                   <div
                     className="font-bold leading-snug"
-                    style={{ fontSize: "16.5px", color: "#FFFFFF", textShadow: "0 1px 4px rgba(0,0,0,0.9)" }}
+                    style={{
+                      fontSize: "16.5px",
+                      color: "#FFFFFF",
+                      textShadow: "0 1px 4px rgba(0,0,0,0.9)",
+                    }}
                   >
                     Подарки от Hapstore и админа
                   </div>
-                  <div className="leading-snug mt-0.5" style={{ fontSize: "15px", color: "#FACC15" }}>
-                    Покупайте пакеты ходов в Hapstore и получайте девайсы бонусом: от 3 ходов — Щит «Файрвол», от 5 ходов — полный комплект (Щит, Заряженный кубик и Неоновый магнит)! А также за отзывы и активность в чате.
+                  <div
+                    className="leading-snug mt-0.5"
+                    style={{ fontSize: "15px", color: "#FACC15" }}
+                  >
+                    Покупайте пакеты ходов в Hapstore и получайте девайсы бонусом: от 3 ходов — Щит
+                    «Файрвол», от 5 ходов — полный комплект (Щит, Заряженный кубик и Неоновый
+                    магнит)! А также за отзывы и активность в чате.
                   </div>
-                  <div className="mt-1" style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}>
+                  <div
+                    className="mt-1"
+                    style={{ fontSize: "13px", color: "rgba(255,255,255,0.62)" }}
+                  >
                     Автоматическое начисление при одобрении ходов и быстрая выдача админом
                   </div>
                 </div>
@@ -427,7 +544,11 @@ export default function HelpScreen({ cells, onClose }: Props) {
           <section className="mb-4">
             <h2
               className="font-black tracking-[0.12em] mb-2.5 px-1"
-              style={{ fontSize: "20px", color: "#FFFFFF", textShadow: "0 2px 10px rgba(0,0,0,0.95)" }}
+              style={{
+                fontSize: "20px",
+                color: "#FFFFFF",
+                textShadow: "0 2px 10px rgba(0,0,0,0.95)",
+              }}
             >
               КАК ЭТО РАБОТАЕТ
             </h2>
