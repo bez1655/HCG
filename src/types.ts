@@ -237,6 +237,8 @@ export interface ChatMessage {
 export interface GameLog {
   id: string;
   message: string;
+  /** Server-generated public movement text; full effect text stays in the admin journal. */
+  publicRollMessage?: string;
   timestamp: string;
   type: "system" | "roll" | "move" | "chat" | "admin" | "error";
 }

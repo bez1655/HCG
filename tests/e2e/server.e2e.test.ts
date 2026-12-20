@@ -2777,8 +2777,7 @@ describe("player aliases hide real handles", () => {
     const alice = state.players.find((p: any) => p.role === "player");
 
     expect(alice?.alias).toBeTruthy();
-    // Public logs intentionally omit prize-bearing rolls. Use an ordinary
-    // destination so the test cannot miss the row due to a random prize.
+    // Verify that the movement remains visible even if the roll has a private effect.
     await positionAndCharge(AL_URL, alice.id, 12);
     const previousRolls = new Set(
       (await publicState()).logs.filter((l: any) => l.type === "roll").map((l: any) => l.id)
