@@ -96,6 +96,7 @@ export interface Player {
   telegramUsername?: string;
   /** Previous Telegram @handles after a rename — login by the old one still works. */
   previousHandles?: string[];
+  createdAt?: number;
   activeBonus?: ActiveBonus | null;
   /** Personal prize cabinet. Not shown to other players. */
   prizeLog?: PrizeRecord[];
@@ -236,6 +237,8 @@ export interface ChatMessage {
 export interface GameLog {
   id: string;
   message: string;
+  /** Server-generated public movement text; full effect text stays in the admin journal. */
+  publicRollMessage?: string;
   timestamp: string;
   type: "system" | "roll" | "move" | "chat" | "admin" | "error";
 }
