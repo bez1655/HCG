@@ -163,7 +163,13 @@ export async function submitRegistration(
 /** Send the approve/reject card to every administrator. */
 export async function notifyAdminsAboutRequest(
   deps: RegistrationDeps,
-  user: { handle: string; id: number; firstName?: string; warningHtml?: string; detectedIp?: string },
+  user: {
+    handle: string;
+    id: number;
+    firstName?: string;
+    warningHtml?: string;
+    detectedIp?: string;
+  },
   resolveChatId: (adminHandle: string) => number | undefined
 ): Promise<void> {
   let text =

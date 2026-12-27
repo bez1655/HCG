@@ -13,6 +13,8 @@ export default tseslint.config(
       "bot/node_modules/**",
       "bot/dist/**",
       "public/**",
+      "apk/www/**",
+      "apk/android/**",
     ],
   },
 
@@ -58,7 +60,7 @@ export default tseslint.config(
   {
     // apk/scripts/ builds the Android bundle and runs under Node just the
     // same, so it needs the same globals.
-    files: ["scripts/**/*.{js,mjs}", "apk/scripts/**/*.{js,mjs}"],
+    files: ["scripts/**/*.{js,mjs,cjs}", "apk/scripts/**/*.{js,mjs,cjs}"],
     languageOptions: {
       globals: {
         process: "readonly",
@@ -66,9 +68,18 @@ export default tseslint.config(
         Buffer: "readonly",
         __dirname: "readonly",
         URL: "readonly",
+        require: "readonly",
+        module: "readonly",
+        exports: "readonly",
       },
     },
     rules: { "@typescript-eslint/no-unused-vars": "off" },
+  },
+
+  // Legacy Node smoke scripts are intentionally CommonJS.
+  {
+    files: ["scripts/**/*.cjs", "apk/scripts/**/*.cjs"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
   },
 
   // Disables stylistic rules that would fight Prettier.

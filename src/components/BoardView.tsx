@@ -25,11 +25,9 @@ import {
   Gift,
   Search,
   Award,
-  Menu,
   BookOpen,
   HelpCircle,
   Shield,
-  Clock,
   Zap,
   LayoutGrid,
   Trophy,
@@ -43,14 +41,13 @@ import PlayerToken from "./PlayerToken";
 import PlayerStatusBadge from "./PlayerStatusBadge";
 import PlayerAvatarWithBadges from "./PlayerAvatarWithBadges";
 import PlayerAchievementBadges from "./PlayerAchievementBadges";
-import CellParticleEffect, { CellBurst } from "./CellParticleEffect";
+import type { CellBurst } from "./CellParticleEffect";
 import ActiveTurnIndicator from "./ActiveTurnIndicator";
 import StatsSidebar from "./StatsSidebar";
 import LapMedal, { getConfirmedLaps } from "./LapMedal";
 import { turnsLeft, pluralizeTurns, DROP_BOX_CELL_IDS } from "../game/rules";
 import { isTokenVisible } from "../game/presence";
 import { describeEffect } from "../game/cellGuide";
-import { getLoyaltyDiscountPercent, RANK_LABEL } from "../game/loyalty";
 import { CLASS_LABEL } from "../game/encounters";
 import PlayerCabinet from "./PlayerCabinet";
 import InventoryBar from "./InventoryBar";
@@ -104,7 +101,6 @@ export default function BoardView({
   onRejectPlayerTurn,
   onConsumeBonus,
   onUpdateSkin,
-  onUpdateHero,
 }: BoardViewProps) {
   const [activeChatTab, setActiveChatTab] = useState<"chat" | "logs">("chat");
   const [chatInput, setChatInput] = useState("");
@@ -118,11 +114,13 @@ export default function BoardView({
   const boardVideoRef = useRef<HTMLVideoElement | null>(null);
   // Счётчик бросков: служит key для DiceRoll, чтобы каждый бросок начинался
   // с чистого компонента, а не с доигравшего предыдущего.
-  const rollSessionRef = useRef(0);
+  const [rollSession, setRollSession] = useState(0);
   // Актуальный колбэк завершения. Через ref, чтобы эффекты не зависели от
   // функции, которую родитель пересоздаёт на каждом рендере.
   const doneRef = useRef(onRollAnimationDone);
-  doneRef.current = onRollAnimationDone;
+  useEffect(() => {
+    doneRef.current = onRollAnimationDone;
+  }, [onRollAnimationDone]);
   const [rolledNumber, setRolledNumber] = useState<number | null>(null);
   const [_pulseKey, setPulseKey] = useState(0);
   const [_showHud, setShowHud] = useState(false);
@@ -147,7 +145,9 @@ export default function BoardView({
   // Сколько ходов админ выдаёт игроку прямо с доски (по id игрока).
   const [grantTurns, setGrantTurns] = useState<Record<string, number>>({});
   // Выбранный кибер-предмет из инвентаря для следующего броска ("shield" | "loaded_dice" | "magnet")
-  const [selectedItem, setSelectedItem] = useState<"shield" | "loaded_dice" | "magnet" | null>(null);
+  const [selectedItem, setSelectedItem] = useState<"shield" | "loaded_dice" | "magnet" | null>(
+    null
+  );
 
   // Drawer states
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -196,6 +196,11 @@ export default function BoardView({
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const [boardElement, setBoardElement] = useState<HTMLDivElement | null>(null);
+  const bindBoard = React.useCallback((element: HTMLDivElement | null) => {
+    boardRef.current = element;
+    setBoardElement(element);
+  }, []);
 
   // Cell Particle Burst Effect State & Trigger
   const [cellBursts, setCellBursts] = useState<CellBurst[]>([]);
@@ -344,15 +349,6 @@ export default function BoardView({
   const hasApprovedTurn = myTurnsLeft > 0;
   const isMyTurn = !!(hasApprovedTurn || me?.role === "admin");
 
-  const activeTurnPlayer = gameState.players.find((p) => turnsLeft(p) > 0);
-  const getTurnStatusText = () => {
-    if (hasApprovedTurn) {
-      return myTurnsLeft > 1 ? `ВАШИ ХОДЫ: ${myTurnsLeft}` : "ВАШ ХОД";
-    }
-    if (activeTurnPlayer) return `ХОД: ${activeTurnPlayer.name.toUpperCase()}`;
-    return "ВРЕМЯ ХОДА";
-  };
-
   /*
    * Обратный отсчёт удалён вместе с ограничением по времени.
    *
@@ -379,7 +375,7 @@ export default function BoardView({
   // Start the 3D animation as soon as the server result arrives.
   useEffect(() => {
     if (pendingRoll !== null) {
-      rollSessionRef.current += 1;
+      setRollSession((session) => session + 1);
       setIsRolling(true);
     } else {
       setIsRolling(false);
@@ -515,7 +511,7 @@ export default function BoardView({
       */}
       {isRolling && pendingRoll !== null && (
         <DiceRoll
-          key={rollSessionRef.current}
+          key={rollSession}
           result={pendingRoll}
           onDone={(value) => {
             setIsRolling(false);
@@ -527,160 +523,248 @@ export default function BoardView({
 
       {/* --- FULLSCREEN CYBER MAIN MENU DRAWER --- */}
       <AnimatePresence>
-            {isMenuOpen && (
-              <motion.div
-                key="hcg-menu-backdrop"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="fixed inset-0 z-[160] flex justify-center pointer-events-auto"
-              >
-                <button
-                  type="button"
-                  aria-label="Закрыть меню"
-                  className="absolute inset-0 w-full h-full bg-[#020811]/92 cursor-default"
-                  onClick={() => setIsMenuOpen(false)}
+        {isMenuOpen && (
+          <motion.div
+            key="hcg-menu-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-[160] flex justify-center pointer-events-auto"
+          >
+            <button
+              type="button"
+              aria-label="Закрыть меню"
+              className="absolute inset-0 w-full h-full bg-[#020811]/92 cursor-default"
+              onClick={() => setIsMenuOpen(false)}
+            />
+            <motion.nav
+              id="hcg-main-menu"
+              data-testid="hcg-main-menu"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Главное меню HCG"
+              initial={{ y: 30, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 30, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="relative flex flex-col w-full max-w-[480px] h-full min-h-0 overflow-hidden bg-[#050c17] text-white shadow-[0_0_80px_rgba(0,255,170,0.16)] border-x border-[#00ffaa]/20"
+            >
+              <div className="relative shrink-0 px-5 pt-[max(22px,env(safe-area-inset-top))] pb-6 border-b border-[#00ffaa]/20 overflow-hidden">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-10 -top-24 w-64 h-64 rounded-full bg-[#00ffaa]/10 blur-3xl"
                 />
-                <motion.nav
-                  id="hcg-main-menu"
-                  data-testid="hcg-main-menu"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Главное меню HCG"
-                  initial={{ y: 30, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 30, opacity: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
-                  className="relative flex flex-col w-full max-w-[480px] h-full min-h-0 overflow-hidden bg-[#050c17] text-white shadow-[0_0_80px_rgba(0,255,170,0.16)] border-x border-[#00ffaa]/20"
-                >
-                  <div className="relative shrink-0 px-5 pt-[max(22px,env(safe-area-inset-top))] pb-6 border-b border-[#00ffaa]/20 overflow-hidden">
-                    <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-24 w-64 h-64 rounded-full bg-[#00ffaa]/10 blur-3xl" />
-                    <div className="relative flex items-start justify-between gap-4">
-                      <div>
-                        <p className="text-[10px] uppercase tracking-[0.32em] text-[#00ffaa] font-mono font-black">
-                          HAPSTORE CYBER GAME
-                        </p>
-                        <h2 className="mt-3 font-black text-[30px] leading-none tracking-tight uppercase">
-                          ГЛАВНОЕ <span className="text-[#00ffaa]">МЕНЮ</span>
-                        </h2>
-                        <p className="mt-2 text-[11px] font-mono text-white/50 tracking-wide">
-                          ПАНЕЛЬ УПРАВЛЕНИЯ · HCG
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        autoFocus
-                        aria-label="Закрыть главное меню"
-                        onClick={() => setIsMenuOpen(false)}
-                        className="shrink-0 grid place-items-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-white/5 border border-white/20 hover:border-[#00ffaa] hover:text-[#00ffaa] transition-colors cursor-pointer"
-                      >
-                        <X size={20} />
-                      </button>
-                    </div>
+                <div className="relative flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.32em] text-[#00ffaa] font-mono font-black">
+                      HAPSTORE CYBER GAME
+                    </p>
+                    <h2 className="mt-3 font-black text-[30px] leading-none tracking-tight uppercase">
+                      ГЛАВНОЕ <span className="text-[#00ffaa]">МЕНЮ</span>
+                    </h2>
+                    <p className="mt-2 text-[11px] font-mono text-white/50 tracking-wide">
+                      ПАНЕЛЬ УПРАВЛЕНИЯ · HCG
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    autoFocus
+                    aria-label="Закрыть главное меню"
+                    onClick={() => setIsMenuOpen(false)}
+                    className="shrink-0 grid place-items-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-white/5 border border-white/20 hover:border-[#00ffaa] hover:text-[#00ffaa] transition-colors cursor-pointer"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 space-y-6 scrollbar-none">
-                    <section aria-labelledby="hcg-menu-game-section">
-                      <h3 id="hcg-menu-game-section" className="px-2 mb-3 text-[10px] uppercase tracking-[0.24em] font-black font-mono text-white/45">01 / ГОРОД</h3>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          data-testid="menu-board"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); }}
-                          className="col-span-2 flex items-center gap-3 rounded-2xl border border-[#00ffaa]/60 bg-gradient-to-r from-[#00ffaa]/20 to-[#00ffaa]/5 px-4 py-4 text-left hover:bg-[#00ffaa]/25 transition-colors"
-                        >
-                          <Zap size={21} className="text-[#00ffaa] shrink-0" />
-                          <span className="flex-1"><strong className="block text-sm font-black tracking-wide">ВЕРНУТЬСЯ В ИГРУ</strong><span className="block text-[10px] text-white/55 mt-1 font-mono">Продолжить на игровом поле</span></span>
-                          <span className="text-[#00ffaa] text-xl" aria-hidden="true">›</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="menu-players"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); setIsPlayersDrawerOpen(true); setIsChatDrawerOpen(false); }}
-                          className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#00ffaa]/50 transition-colors"
-                        ><Users size={20} className="text-[#00ffaa]" /><strong className="text-[12px] tracking-wide">ИГРОКИ</strong></button>
-                        <button
-                          type="button"
-                          data-testid="menu-chat"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); setIsChatDrawerOpen(true); setIsPlayersDrawerOpen(false); }}
-                          className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#00ffaa]/50 transition-colors"
-                        ><MessageSquare size={20} className="text-[#00ffaa]" /><strong className="text-[12px] tracking-wide">ЧАТ</strong></button>
-                        <button
-                          type="button"
-                          data-testid="menu-rules"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); openRules(); }}
-                          className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#f5c542]/50 transition-colors"
-                        ><BookOpen size={20} className="text-[#f5c542]" /><strong className="text-[12px] tracking-wide">ПРАВИЛА</strong></button>
-                        <button
-                          type="button"
-                          data-testid="menu-help"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); setIsHelpOpen(true); }}
-                          className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#f5c542]/50 transition-colors"
-                        ><HelpCircle size={20} className="text-[#f5c542]" /><strong className="text-[12px] tracking-wide">СПРАВКА</strong></button>
-                      </div>
-                    </section>
-
-                    <section aria-labelledby="hcg-menu-profile-section">
-                      <h3 id="hcg-menu-profile-section" className="px-2 mb-3 text-[10px] uppercase tracking-[0.24em] font-black font-mono text-white/45">02 / ЛИЧНЫЙ КАБИНЕТ</h3>
-                      <div className="space-y-2.5">
-                        <button
-                          type="button"
-                          data-testid="menu-cabinet"
-                          onClick={() => { playSound("click"); setCabinetTab("hero"); setIsMenuOpen(false); setIsCabinetOpen(true); }}
-                          className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-[#00ffaa]/25 text-left hover:border-[#00ffaa]/60 transition-colors cursor-pointer"
-                        >
-                          <Zap size={18} className="text-[#00ffaa]" />
-                          <span className="flex-1 text-xs font-black tracking-wide">Мой кабинет</span>
-                          <span aria-hidden="true" className="text-white/40">›</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="menu-prizes"
-                          onClick={() => { playSound("click"); setCabinetTab("prizes"); setIsMenuOpen(false); setIsCabinetOpen(true); }}
-                          className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-[#f5c542]/20 text-left hover:border-[#f5c542]/60 transition-colors cursor-pointer"
-                        >
-                          <Award size={18} className="text-[#f5c542]" />
-                          <span className="flex-1 text-xs font-black tracking-wide">МОИ ПРИЗЫ</span>
-                          <span aria-hidden="true" className="text-white/40">›</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="menu-settings"
-                          onClick={() => { playSound("click"); setIsMenuOpen(false); setIsAudioSettingsOpen(true); }}
-                          className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-white/10 text-left hover:border-white/40 transition-colors cursor-pointer"
-                        >
-                          <Sliders size={18} className="text-[#a9a0ff]" />
-                          <span className="flex-1 text-xs font-black tracking-wide">НАСТРОЙКИ</span>
-                          <span aria-hidden="true" className="text-white/40">›</span>
-                        </button>
-                        {userRole === "admin" && (
-                          <button
-                            type="button"
-                            data-testid="menu-admin"
-                            onClick={() => { playSound("laser"); setIsMenuOpen(false); openAdminPanel(); }}
-                            className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-blue-400/25 text-left hover:border-blue-400/60 transition-colors cursor-pointer"
-                          >
-                            <Shield size={18} className="text-blue-400" />
-                            <span className="flex-1 text-xs font-black tracking-wide">АДМИНКА</span>
-                            <span aria-hidden="true" className="text-white/40">›</span>
-                          </button>
-                        )}
-                      </div>
-                    </section>
-                  </div>
-                  <div className="shrink-0 p-4 pb-[max(16px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#050c17]">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 space-y-6 scrollbar-none">
+                <section aria-labelledby="hcg-menu-game-section">
+                  <h3
+                    id="hcg-menu-game-section"
+                    className="px-2 mb-3 text-[10px] uppercase tracking-[0.24em] font-black font-mono text-white/45"
+                  >
+                    01 / ГОРОД
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      data-testid="menu-logout"
-                      onClick={() => { playSound("click"); setIsMenuOpen(false); onLogout(); }}
-                      className="w-full flex items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-500/5 px-4 py-3.5 text-red-300 hover:bg-red-500/15 transition-colors"
-                    ><LogOut size={17} /><span className="text-xs font-black tracking-wider">ВЫЙТИ ИЗ ИГРЫ</span></button>
+                      data-testid="menu-board"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                      }}
+                      className="col-span-2 flex items-center gap-3 rounded-2xl border border-[#00ffaa]/60 bg-gradient-to-r from-[#00ffaa]/20 to-[#00ffaa]/5 px-4 py-4 text-left hover:bg-[#00ffaa]/25 transition-colors"
+                    >
+                      <Zap size={21} className="text-[#00ffaa] shrink-0" />
+                      <span className="flex-1">
+                        <strong className="block text-sm font-black tracking-wide">
+                          ВЕРНУТЬСЯ В ИГРУ
+                        </strong>
+                        <span className="block text-[10px] text-white/55 mt-1 font-mono">
+                          Продолжить на игровом поле
+                        </span>
+                      </span>
+                      <span className="text-[#00ffaa] text-xl" aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-players"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                        setIsPlayersDrawerOpen(true);
+                        setIsChatDrawerOpen(false);
+                      }}
+                      className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#00ffaa]/50 transition-colors"
+                    >
+                      <Users size={20} className="text-[#00ffaa]" />
+                      <strong className="text-[12px] tracking-wide">ИГРОКИ</strong>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-chat"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                        setIsChatDrawerOpen(true);
+                        setIsPlayersDrawerOpen(false);
+                      }}
+                      className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#00ffaa]/50 transition-colors"
+                    >
+                      <MessageSquare size={20} className="text-[#00ffaa]" />
+                      <strong className="text-[12px] tracking-wide">ЧАТ</strong>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-rules"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                        openRules();
+                      }}
+                      className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#f5c542]/50 transition-colors"
+                    >
+                      <BookOpen size={20} className="text-[#f5c542]" />
+                      <strong className="text-[12px] tracking-wide">ПРАВИЛА</strong>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-help"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                        setIsHelpOpen(true);
+                      }}
+                      className="flex min-h-[90px] flex-col justify-center gap-2.5 rounded-2xl bg-[#101d29] border border-white/10 px-4 text-left hover:border-[#f5c542]/50 transition-colors"
+                    >
+                      <HelpCircle size={20} className="text-[#f5c542]" />
+                      <strong className="text-[12px] tracking-wide">СПРАВКА</strong>
+                    </button>
                   </div>
-                </motion.nav>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                </section>
+
+                <section aria-labelledby="hcg-menu-profile-section">
+                  <h3
+                    id="hcg-menu-profile-section"
+                    className="px-2 mb-3 text-[10px] uppercase tracking-[0.24em] font-black font-mono text-white/45"
+                  >
+                    02 / ЛИЧНЫЙ КАБИНЕТ
+                  </h3>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      data-testid="menu-cabinet"
+                      onClick={() => {
+                        playSound("click");
+                        setCabinetTab("hero");
+                        setIsMenuOpen(false);
+                        setIsCabinetOpen(true);
+                      }}
+                      className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-[#00ffaa]/25 text-left hover:border-[#00ffaa]/60 transition-colors cursor-pointer"
+                    >
+                      <Zap size={18} className="text-[#00ffaa]" />
+                      <span className="flex-1 text-xs font-black tracking-wide">Мой кабинет</span>
+                      <span aria-hidden="true" className="text-white/40">
+                        ›
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-prizes"
+                      onClick={() => {
+                        playSound("click");
+                        setCabinetTab("prizes");
+                        setIsMenuOpen(false);
+                        setIsCabinetOpen(true);
+                      }}
+                      className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-[#f5c542]/20 text-left hover:border-[#f5c542]/60 transition-colors cursor-pointer"
+                    >
+                      <Award size={18} className="text-[#f5c542]" />
+                      <span className="flex-1 text-xs font-black tracking-wide">МОИ ПРИЗЫ</span>
+                      <span aria-hidden="true" className="text-white/40">
+                        ›
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="menu-settings"
+                      onClick={() => {
+                        playSound("click");
+                        setIsMenuOpen(false);
+                        setIsAudioSettingsOpen(true);
+                      }}
+                      className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-white/10 text-left hover:border-white/40 transition-colors cursor-pointer"
+                    >
+                      <Sliders size={18} className="text-[#a9a0ff]" />
+                      <span className="flex-1 text-xs font-black tracking-wide">НАСТРОЙКИ</span>
+                      <span aria-hidden="true" className="text-white/40">
+                        ›
+                      </span>
+                    </button>
+                    {userRole === "admin" && (
+                      <button
+                        type="button"
+                        data-testid="menu-admin"
+                        onClick={() => {
+                          playSound("laser");
+                          setIsMenuOpen(false);
+                          openAdminPanel();
+                        }}
+                        className="w-full flex items-center gap-3 rounded-xl px-4 py-3.5 bg-[#101d29] border border-blue-400/25 text-left hover:border-blue-400/60 transition-colors cursor-pointer"
+                      >
+                        <Shield size={18} className="text-blue-400" />
+                        <span className="flex-1 text-xs font-black tracking-wide">АДМИНКА</span>
+                        <span aria-hidden="true" className="text-white/40">
+                          ›
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+              </div>
+              <div className="shrink-0 p-4 pb-[max(16px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#050c17]">
+                <button
+                  type="button"
+                  data-testid="menu-logout"
+                  onClick={() => {
+                    playSound("click");
+                    setIsMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full flex items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-500/5 px-4 py-3.5 text-red-300 hover:bg-red-500/15 transition-colors"
+                >
+                  <LogOut size={17} />
+                  <span className="text-xs font-black tracking-wider">ВЫЙТИ ИЗ ИГРЫ</span>
+                </button>
+              </div>
+            </motion.nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* --- PLAYERS SIDE DRAWER (Left Side Slide-in) --- */}
       <AnimatePresence>
@@ -733,64 +817,64 @@ export default function BoardView({
                     );
                   })
                   .map((p, _idx) => {
-                  const _isOnline = p.isOnline !== false;
-                  const isCurrentTurn = gameState.currentPlayerId === p.id;
-                  const playerCellObj = gameState.cells.find((c) => c.id === p.cell);
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => {
-                        playSound("click");
-                        setSelectedCell(playerCellObj || null);
-                      }}
-                      className={`border p-3 flex flex-col gap-2 rounded-xl cursor-pointer transition-all hover:border-[#00ffaa]/50 ${
-                        isCurrentTurn
-                          ? "border-[#00ffaa] bg-[#00ffaa]/10 shadow-[0_0_12px_rgba(0,255,170,0.15)]"
-                          : "border-white/10 bg-white/5"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between min-w-0 gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <PlayerAvatarWithBadges player={p} gameState={gameState} size="md" />
-                          <div className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className="player-name font-mono text-xs font-black truncate"
-                                style={{ color: p.color }}
-                              >
-                                {p.name}
+                    const _isOnline = p.isOnline !== false;
+                    const isCurrentTurn = gameState.currentPlayerId === p.id;
+                    const playerCellObj = gameState.cells.find((c) => c.id === p.cell);
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => {
+                          playSound("click");
+                          setSelectedCell(playerCellObj || null);
+                        }}
+                        className={`border p-3 flex flex-col gap-2 rounded-xl cursor-pointer transition-all hover:border-[#00ffaa]/50 ${
+                          isCurrentTurn
+                            ? "border-[#00ffaa] bg-[#00ffaa]/10 shadow-[0_0_12px_rgba(0,255,170,0.15)]"
+                            : "border-white/10 bg-white/5"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between min-w-0 gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <PlayerAvatarWithBadges player={p} gameState={gameState} size="md" />
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="player-name font-mono text-xs font-black truncate"
+                                  style={{ color: p.color }}
+                                >
+                                  {p.name}
+                                </span>
+                                <LapMedal laps={getConfirmedLaps(p)} size="sm" />
+                                <ActiveTurnIndicator
+                                  player={p}
+                                  gameState={gameState}
+                                  size="sm"
+                                  showTextLabel
+                                />
+                              </div>
+                              <span className="text-[9px] font-mono opacity-50 truncate text-white">
+                                {playerCellObj?.name || "Стартовая зона"}
                               </span>
-                              <LapMedal laps={getConfirmedLaps(p)} size="sm" />
-                              <ActiveTurnIndicator
-                                player={p}
-                                gameState={gameState}
-                                size="sm"
-                                showTextLabel
-                              />
                             </div>
-                            <span className="text-[9px] font-mono opacity-50 truncate text-white">
-                              {playerCellObj?.name || "Стартовая зона"}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="player-score font-mono text-xs text-[#00ffaa] font-bold block">
+                              {p.cell} кл.
                             </span>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className="player-score font-mono text-xs text-[#00ffaa] font-bold block">
-                            {p.cell} кл.
-                          </span>
-                        </div>
+
+                        {/* Achievement Badges */}
+                        <PlayerAchievementBadges player={p} gameState={gameState} compact />
+
+                        <PlayerStatusBadge
+                          player={p}
+                          gameState={gameState}
+                          visualCells={visualCells}
+                        />
                       </div>
-
-                      {/* Achievement Badges */}
-                      <PlayerAchievementBadges player={p} gameState={gameState} compact />
-
-                      <PlayerStatusBadge
-                        player={p}
-                        gameState={gameState}
-                        visualCells={visualCells}
-                      />
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
 
               {/* Turn Approvals inside Drawer */}
@@ -974,7 +1058,9 @@ export default function BoardView({
                         </span>
                         {msg.replyTo && (
                           <span className="mb-1 rounded-md border-l-2 border-orange-400/70 bg-black/40 px-2 py-1 text-[10px] text-gray-400">
-                            <span className="font-bold text-orange-300/90">{msg.replyTo.senderName}</span>
+                            <span className="font-bold text-orange-300/90">
+                              {msg.replyTo.senderName}
+                            </span>
                             <span className="block truncate">{msg.replyTo.text}</span>
                           </span>
                         )}
@@ -990,7 +1076,9 @@ export default function BoardView({
                     {replyTo && (
                       <div className="flex items-start gap-1 rounded-md border-l-2 border-orange-400 bg-white/5 px-2 py-1">
                         <div className="min-w-0 flex-1 text-[10px] text-gray-400">
-                          <span className="font-bold text-orange-300">Ответ {replyTo.senderName}</span>
+                          <span className="font-bold text-orange-300">
+                            Ответ {replyTo.senderName}
+                          </span>
                           <span className="block truncate">{replyTo.text}</span>
                         </div>
                         <button
@@ -1004,20 +1092,20 @@ export default function BoardView({
                       </div>
                     )}
                     <div className="flex gap-1.5 items-center">
-                    <input
-                      type="text"
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder={replyTo ? "Ваш ответ..." : "Сообщение..."}
-                      className="flex-1 min-h-[44px] bg-black border border-white/10 rounded-lg text-xs text-white px-3 py-2 focus:outline-none focus:border-purple-500 font-sans"
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Отправить сообщение"
-                      className="min-w-[44px] min-h-[44px] bg-purple-500/20 text-purple-400 border border-purple-500/30 hover:bg-purple-500 hover:text-white px-3 py-2 rounded-lg transition duration-200 cursor-pointer flex items-center justify-center shrink-0"
-                    >
-                      <Send size={15} />
-                    </button>
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder={replyTo ? "Ваш ответ..." : "Сообщение..."}
+                        className="flex-1 min-h-[44px] bg-black border border-white/10 rounded-lg text-xs text-white px-3 py-2 focus:outline-none focus:border-purple-500 font-sans"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Отправить сообщение"
+                        className="min-w-[44px] min-h-[44px] bg-purple-500/20 text-purple-400 border border-purple-500/30 hover:bg-purple-500 hover:text-white px-3 py-2 rounded-lg transition duration-200 cursor-pointer flex items-center justify-center shrink-0"
+                      >
+                        <Send size={15} />
+                      </button>
                     </div>
                   </form>
                 </div>
@@ -1075,7 +1163,7 @@ export default function BoardView({
         <div className="relative h-full w-full max-w-[56.25vh] bg-[#050811] shadow-[0_0_80px_rgba(0,0,0,0.9)] flex-shrink-0 overflow-hidden">
           {/* Игровая карта 9:16: приподнята так, чтобы нижняя часть поля (клетка 0 СТАРТ) не перекрывалась кнопкой броска */}
           <div
-            ref={boardRef}
+            ref={bindBoard}
             onClick={handleBoardClick}
             className="board-container absolute top-0 left-0 right-0 bottom-[58px] aspect-[9/16] max-w-[calc((100vh-58px)*9/16)] mx-auto overflow-hidden select-none"
           >
@@ -1133,8 +1221,7 @@ export default function BoardView({
                               Math.max(
                                 0,
                                 Math.round(
-                                  ((me?.characterExp ?? 0) /
-                                    ((me?.characterLevel ?? 1) * 200)) *
+                                  ((me?.characterExp ?? 0) / ((me?.characterLevel ?? 1) * 200)) *
                                     100
                                 )
                               )
@@ -1158,7 +1245,8 @@ export default function BoardView({
                   title="Главный приз"
                 >
                   <div className="font-mono text-[9px] md:text-[10px] font-black text-[#00f0ff] tracking-wider uppercase leading-none">
-                    ЯДРО <span className="text-white/60">•</span> <span className="text-[#facc15]">клетка 64</span>
+                    ЯДРО <span className="text-white/60">•</span>{" "}
+                    <span className="text-[#facc15]">клетка 64</span>
                   </div>
                   <span className="font-mono text-[7.5px] md:text-[8px] text-white/95 tracking-tight whitespace-nowrap mt-0.5 drop-shadow-[0_0_4px_rgba(0,240,255,0.5)]">
                     Главный приз — МЕГА-КРИСТАЛЛ
@@ -1166,237 +1254,236 @@ export default function BoardView({
                 </button>
 
                 {/* Right: Round Lap Capsule */}
-                <div
-                  className="px-3 py-1.5 bg-gradient-to-b from-[#081830]/95 to-[#040a14]/95 border border-[#00f0ff]/70 shadow-[0_0_15px_rgba(0,240,255,0.35)] text-white font-mono text-[10px] md:text-xs font-black tracking-wider uppercase select-none rounded-xl flex items-center justify-center shrink-0"
-                >
+                <div className="px-3 py-1.5 bg-gradient-to-b from-[#081830]/95 to-[#040a14]/95 border border-[#00f0ff]/70 shadow-[0_0_15px_rgba(0,240,255,0.35)] text-white font-mono text-[10px] md:text-xs font-black tracking-wider uppercase select-none rounded-xl flex items-center justify-center shrink-0">
                   КРУГ {((me as any)?.lapsCompleted ?? (me as any)?.lap ?? 0) + 1}
                 </div>
               </div>
             </div>
 
-          {/* --- LEFT VERTICAL INVENTORY DOCK: Sits cleanly in the left shaded margin --- */}
-          <div className="absolute top-[70px] left-1.5 z-30 pointer-events-auto">
-            <InventoryBar
-              inventory={me?.inventory}
-              activeItem={selectedItem}
-              onToggleItem={(item) => setSelectedItem((prev) => (prev === item ? null : item))}
-              disabled={isRolling || !isMyTurn}
-            />
-          </div>
-
-          {/* Background Map: Video with GPU acceleration or Static Image in Eco Mode */}
-          {ecoMode ? (
-            <img
-              src="/BoardHAP.png?v=34"
-              alt="Игровое поле"
-              className="absolute inset-0 w-full h-full object-fill opacity-100 pointer-events-none z-0"
-            />
-          ) : (
-            <video
-              ref={boardVideoRef}
-              src="/BoardHAP.mp4?v=34"
-              autoPlay
-              loop
-              muted
-              playsInline
-              preload="auto"
-              poster="/BoardHAP.png?v=34"
-              disablePictureInPicture
-              disableRemotePlayback
-              className="absolute inset-0 w-full h-full object-fill pointer-events-none z-0 [transform:translateZ(0)]"
-            />
-          )}
-
-          {/* SEC_BOARD coordinate decorative text */}
-          <div className="absolute bottom-3 right-3 font-mono text-[8px] opacity-40 uppercase tracking-widest text-white pointer-events-none z-20">
-            SEC_BOARD_A1 :: LAT: 32.39 TOP: 92.83
-          </div>
-
-          {/* SVG Connection Lines */}
-          {Boolean(gameState.calibrationMode && userRole === "admin") && (
-            <svg
-              className="absolute inset-0 w-full h-full pointer-events-none z-10"
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-            >
-              <path
-                d={gameState.cells
-                  .map((cell, idx) => {
-                    const live = liveDragMap[cell.id];
-                    const px = live ? live.x : cell.x;
-                    const py = live ? live.y : cell.y;
-                    return `${idx === 0 ? "M" : "L"} ${px} ${py}`;
-                  })
-                  .join(" ")}
-                fill="none"
-                stroke="rgba(0, 255, 170, 0.4)"
-                strokeWidth="0.8"
-                strokeDasharray="2 2"
-                className="animate-[dash_10s_linear_infinite]"
+            {/* --- LEFT VERTICAL INVENTORY DOCK: Sits cleanly in the left shaded margin --- */}
+            <div className="absolute top-[70px] left-1.5 z-30 pointer-events-auto">
+              <InventoryBar
+                inventory={me?.inventory}
+                activeItem={selectedItem}
+                onToggleItem={(item) => setSelectedItem((prev) => (prev === item ? null : item))}
+                disabled={isRolling || !isMyTurn}
               />
-            </svg>
-          )}
-
-          {/* Режим калибровки: админ-индикатор */}
-          {Boolean(gameState.calibrationMode && userRole === "admin") && (
-            <div className="absolute top-[62px] left-1/2 -translate-x-1/2 z-40 bg-black/90 border border-[#00f0ff] px-3 py-1 rounded-full text-center shadow-[0_0_15px_rgba(0,240,255,0.5)] pointer-events-auto flex items-center gap-1.5 select-none animate-pulse">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#00f0ff]" />
-              <span className="font-mono text-[8.5px] font-bold text-white tracking-wider uppercase">
-                РЕЖИМ КАЛИБРОВКИ: ТЯНИТЕ КЛЕТКИ ПАЛЬЦЕМ
-              </span>
             </div>
-          )}
 
-          {/* Cyber Particle Burst Overlay */}
-          {/* Particle bursts disabled: they re-painted the board every hop and fought the video decoder. */}
-
-          {/* Cells */}
-          {gameState.cells.map((cell) => {
-            const isSelected = selectedCell?.id === cell.id;
-            const isCalibrationActive = Boolean(gameState.calibrationMode && userRole === "admin");
-            const isDraggable =
-              isCalibrationActive && gameState.selectedCalibrationCellId === cell.id;
-            /*
-             * Фишки рисуются ДВУМЯ слоями: этот список отдаётся клетке, а
-             * ниже идёт отдельный слой «шагающих» фишек. Правило скрытия
-             * обязано применяться в обоих — иначе фишка пропадала бы из
-             * одного слоя и оставалась в другом.
-             */
-            const playersOnThisCell = gameState.players.filter(
-              (p) =>
-                p.role === "player" &&
-                isTokenVisible(p, hideAfterHours) &&
-                (visualCells[p.id] !== undefined ? visualCells[p.id] : p.cell) === cell.id
-            );
-
-            return (
-              <CellComponent
-                key={cell.id}
-                cell={cell}
-                hasPlayersOnCell={playersOnThisCell}
-                isSelected={isSelected}
-                isDraggable={isDraggable}
-                getCellColor={getCellColor}
-                calibrationMode={isCalibrationActive}
-                isDropBox={DROP_BOX_CELL_IDS.includes(cell.id)}
-                boardElement={boardRef.current}
-                onCalibrateMove={(cellId, x, y) => {
-                  setLiveDragMap((prev) => ({ ...prev, [cellId]: { x, y } }));
-                }}
-                onCalibrateEnd={(cellId, x, y) => {
-                  setLiveDragMap((prev) => {
-                    const next = { ...prev };
-                    delete next[cellId];
-                    return next;
-                  });
-                  onCalibrateCell({
-                    cellId,
-                    x: parseFloat(x.toFixed(2)),
-                    y: parseFloat(y.toFixed(2)),
-                  });
-                  onSelectCalibrationCell?.(cellId);
-                }}
-                onClick={() => {
-                  playSound("click");
-                  triggerCellBurst(cell.id);
-                  if (isCalibrationActive) {
-                    onSelectCalibrationCell?.(cell.id);
-                  } else {
-                    setSelectedCell(cell);
-                  }
-                }}
-                onDragEnd={(e: any, info: any) => {
-                  if (!isCalibrationActive) return;
-                  if (!boardRef.current) return;
-                  const rect = boardRef.current.getBoundingClientRect();
-                  const xPercent = ((info.point.x - rect.left) / rect.width) * 100;
-                  const yPercent = ((info.point.y - rect.top) / rect.height) * 100;
-
-                  const boundedX = Math.max(0, Math.min(100, xPercent));
-                  const boundedY = Math.max(0, Math.min(100, yPercent));
-
-                  onCalibrateCell({
-                    cellId: cell.id,
-                    x: parseFloat(boundedX.toFixed(2)),
-                    y: parseFloat(boundedY.toFixed(2)),
-                  });
-                }}
+            {/* Background Map: Video with GPU acceleration or Static Image in Eco Mode */}
+            {ecoMode ? (
+              <img
+                src="/BoardHAP.png?v=34"
+                alt="Игровое поле"
+                className="absolute inset-0 w-full h-full object-fill opacity-100 pointer-events-none z-0"
               />
-            );
-          })}
+            ) : (
+              <video
+                ref={boardVideoRef}
+                src="/BoardHAP.mp4?v=34"
+                autoPlay
+                loop
+                muted
+                playsInline
+                preload="auto"
+                poster="/BoardHAP.png?v=34"
+                disablePictureInPicture
+                disableRemotePlayback
+                className="absolute inset-0 w-full h-full object-fill pointer-events-none z-0 [transform:translateZ(0)]"
+              />
+            )}
 
-          {/* Smooth walking player tokens overlay */}
-          {gameState.players
-            /*
-             * Показываем игроков партии, а не только тех, кто сейчас в сети:
-             * фишка отмечает положение в игре и не исчезает, когда человек
-             * закрыл приложение. Прежний фильтр по isOnline делал только что
-             * зарегистрированного игрока невидимым до первого входа.
-             *
-             * Но и держать всех вечно нельзя: за несколько месяцев доска
-             * зарастает фишками тех, кто давно ушёл. Тот, кто не появлялся
-             * дольше заданного срока, скрывается — позиция при этом
-             * сохраняется, и по возвращении фишка снова на месте.
-             */
-            .filter((p) => p.role === "player" && isTokenVisible(p, hideAfterHours))
-            .map((player, pIdx) => {
-              const currentCellId =
-                visualCells[player.id] !== undefined ? visualCells[player.id] : player.cell;
-              const cell = gameState.cells.find((c) => c.id === currentCellId);
-              if (!cell) return null;
+            {/* SEC_BOARD coordinate decorative text */}
+            <div className="absolute bottom-3 right-3 font-mono text-[8px] opacity-40 uppercase tracking-widest text-white pointer-events-none z-20">
+              SEC_BOARD_A1 :: LAT: 32.39 TOP: 92.83
+            </div>
 
-              // Должно совпадать с фильтром выше, иначе смещение фишек на
-              // общей клетке считается не от того количества и они налезают
-              // друг на друга.
-              const playersOnSameCell = gameState.players.filter(
+            {/* SVG Connection Lines */}
+            {Boolean(gameState.calibrationMode && userRole === "admin") && (
+              <svg
+                className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+              >
+                <path
+                  d={gameState.cells
+                    .map((cell, idx) => {
+                      const live = liveDragMap[cell.id];
+                      const px = live ? live.x : cell.x;
+                      const py = live ? live.y : cell.y;
+                      return `${idx === 0 ? "M" : "L"} ${px} ${py}`;
+                    })
+                    .join(" ")}
+                  fill="none"
+                  stroke="rgba(0, 255, 170, 0.4)"
+                  strokeWidth="0.8"
+                  strokeDasharray="2 2"
+                  className="animate-[dash_10s_linear_infinite]"
+                />
+              </svg>
+            )}
+
+            {/* Режим калибровки: админ-индикатор */}
+            {Boolean(gameState.calibrationMode && userRole === "admin") && (
+              <div className="absolute top-[62px] left-1/2 -translate-x-1/2 z-40 bg-black/90 border border-[#00f0ff] px-3 py-1 rounded-full text-center shadow-[0_0_15px_rgba(0,240,255,0.5)] pointer-events-auto flex items-center gap-1.5 select-none animate-pulse">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00f0ff]" />
+                <span className="font-mono text-[8.5px] font-bold text-white tracking-wider uppercase">
+                  РЕЖИМ КАЛИБРОВКИ: ТЯНИТЕ КЛЕТКИ ПАЛЬЦЕМ
+                </span>
+              </div>
+            )}
+
+            {/* Cyber Particle Burst Overlay */}
+            {/* Particle bursts disabled: they re-painted the board every hop and fought the video decoder. */}
+
+            {/* Cells */}
+            {gameState.cells.map((cell) => {
+              const isSelected = selectedCell?.id === cell.id;
+              const isCalibrationActive = Boolean(
+                gameState.calibrationMode && userRole === "admin"
+              );
+              const isDraggable =
+                isCalibrationActive && gameState.selectedCalibrationCellId === cell.id;
+              /*
+               * Фишки рисуются ДВУМЯ слоями: этот список отдаётся клетке, а
+               * ниже идёт отдельный слой «шагающих» фишек. Правило скрытия
+               * обязано применяться в обоих — иначе фишка пропадала бы из
+               * одного слоя и оставалась в другом.
+               */
+              const playersOnThisCell = gameState.players.filter(
                 (p) =>
                   p.role === "player" &&
                   isTokenVisible(p, hideAfterHours) &&
-                  (visualCells[p.id] !== undefined ? visualCells[p.id] : p.cell) === currentCellId
+                  (visualCells[p.id] !== undefined ? visualCells[p.id] : p.cell) === cell.id
               );
-              const pIndexOnCell = playersOnSameCell.findIndex((p) => p.id === player.id);
-              const offsetCount = playersOnSameCell.length;
-
-              let offsetX = 0;
-              let offsetY = 0;
-              if (offsetCount > 1) {
-                const angle = (pIndexOnCell * 2 * Math.PI) / offsetCount;
-                offsetX = Math.cos(angle) * 3;
-                offsetY = Math.sin(angle) * 3;
-              }
-
-              const isActionCell =
-                cell.type === CellType.BONUS ||
-                cell.type === CellType.PENALTY ||
-                cell.type === CellType.SNAKE ||
-                cell.type === CellType.BITCOIN;
-
-              const liveCell = liveDragMap[currentCellId];
-              const cellPosX = liveCell ? liveCell.x : cell.x;
-              const cellPosY = liveCell ? liveCell.y : cell.y;
 
               return (
-                <div
-                  key={player.id}
-                  className="absolute z-30 pointer-events-none"
-                  style={{
-                    left: `${cellPosX + offsetX}%`,
-                    top: `${cellPosY + offsetY}%`,
+                <CellComponent
+                  key={cell.id}
+                  cell={cell}
+                  hasPlayersOnCell={playersOnThisCell}
+                  isSelected={isSelected}
+                  isDraggable={isDraggable}
+                  getCellColor={getCellColor}
+                  calibrationMode={isCalibrationActive}
+                  isDropBox={DROP_BOX_CELL_IDS.includes(cell.id)}
+                  boardElement={boardElement}
+                  onCalibrateMove={(cellId, x, y) => {
+                    setLiveDragMap((prev) => ({ ...prev, [cellId]: { x, y } }));
                   }}
-                >
-                  <div className="relative -translate-x-1/2 -translate-y-1/2">
-                    <PlayerToken
-                      player={player}
-                      pIdx={pIdx}
-                      isActionCell={isActionCell}
-                      isMe={player.id === me?.id}
-                    />
-                  </div>
-                </div>
+                  onCalibrateEnd={(cellId, x, y) => {
+                    setLiveDragMap((prev) => {
+                      const next = { ...prev };
+                      delete next[cellId];
+                      return next;
+                    });
+                    onCalibrateCell({
+                      cellId,
+                      x: parseFloat(x.toFixed(2)),
+                      y: parseFloat(y.toFixed(2)),
+                    });
+                    onSelectCalibrationCell?.(cellId);
+                  }}
+                  onClick={() => {
+                    playSound("click");
+                    triggerCellBurst(cell.id);
+                    if (isCalibrationActive) {
+                      onSelectCalibrationCell?.(cell.id);
+                    } else {
+                      setSelectedCell(cell);
+                    }
+                  }}
+                  onDragEnd={(e: any, info: any) => {
+                    if (!isCalibrationActive) return;
+                    if (!boardRef.current) return;
+                    const rect = boardRef.current.getBoundingClientRect();
+                    const xPercent = ((info.point.x - rect.left) / rect.width) * 100;
+                    const yPercent = ((info.point.y - rect.top) / rect.height) * 100;
+
+                    const boundedX = Math.max(0, Math.min(100, xPercent));
+                    const boundedY = Math.max(0, Math.min(100, yPercent));
+
+                    onCalibrateCell({
+                      cellId: cell.id,
+                      x: parseFloat(boundedX.toFixed(2)),
+                      y: parseFloat(boundedY.toFixed(2)),
+                    });
+                  }}
+                />
               );
             })}
-          </div>
 
+            {/* Smooth walking player tokens overlay */}
+            {gameState.players
+              /*
+               * Показываем игроков партии, а не только тех, кто сейчас в сети:
+               * фишка отмечает положение в игре и не исчезает, когда человек
+               * закрыл приложение. Прежний фильтр по isOnline делал только что
+               * зарегистрированного игрока невидимым до первого входа.
+               *
+               * Но и держать всех вечно нельзя: за несколько месяцев доска
+               * зарастает фишками тех, кто давно ушёл. Тот, кто не появлялся
+               * дольше заданного срока, скрывается — позиция при этом
+               * сохраняется, и по возвращении фишка снова на месте.
+               */
+              .filter((p) => p.role === "player" && isTokenVisible(p, hideAfterHours))
+              .map((player, pIdx) => {
+                const currentCellId =
+                  visualCells[player.id] !== undefined ? visualCells[player.id] : player.cell;
+                const cell = gameState.cells.find((c) => c.id === currentCellId);
+                if (!cell) return null;
+
+                // Должно совпадать с фильтром выше, иначе смещение фишек на
+                // общей клетке считается не от того количества и они налезают
+                // друг на друга.
+                const playersOnSameCell = gameState.players.filter(
+                  (p) =>
+                    p.role === "player" &&
+                    isTokenVisible(p, hideAfterHours) &&
+                    (visualCells[p.id] !== undefined ? visualCells[p.id] : p.cell) === currentCellId
+                );
+                const pIndexOnCell = playersOnSameCell.findIndex((p) => p.id === player.id);
+                const offsetCount = playersOnSameCell.length;
+
+                let offsetX = 0;
+                let offsetY = 0;
+                if (offsetCount > 1) {
+                  const angle = (pIndexOnCell * 2 * Math.PI) / offsetCount;
+                  offsetX = Math.cos(angle) * 3;
+                  offsetY = Math.sin(angle) * 3;
+                }
+
+                const isActionCell =
+                  cell.type === CellType.BONUS ||
+                  cell.type === CellType.PENALTY ||
+                  cell.type === CellType.SNAKE ||
+                  cell.type === CellType.BITCOIN;
+
+                const liveCell = liveDragMap[currentCellId];
+                const cellPosX = liveCell ? liveCell.x : cell.x;
+                const cellPosY = liveCell ? liveCell.y : cell.y;
+
+                return (
+                  <div
+                    key={player.id}
+                    className="absolute z-30 pointer-events-none"
+                    style={{
+                      left: `${cellPosX + offsetX}%`,
+                      top: `${cellPosY + offsetY}%`,
+                    }}
+                  >
+                    <div className="relative -translate-x-1/2 -translate-y-1/2">
+                      <PlayerToken
+                        player={player}
+                        pIdx={pIdx}
+                        isActionCell={isActionCell}
+                        isMe={player.id === me?.id}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
         </div>
         {/* --- END OF BOARD CONTAINER --- */}
 
@@ -1410,8 +1497,8 @@ export default function BoardView({
                 {myTurnsLeft > 1
                   ? `ХОДОВ: ${myTurnsLeft}`
                   : hasApprovedTurn || isMyTurn
-                  ? "ХОД ОДОБРЕН"
-                  : "ВАШИ ХОДЫ:"}
+                    ? "ХОД ОДОБРЕН"
+                    : "ВАШИ ХОДЫ:"}
               </span>
               {myTurnsLeft > 1 ? (
                 <span className="font-mono text-[8px] font-black text-[#00ffaa] drop-shadow-[0_0_6px_rgba(0,255,170,0.85)]">
@@ -1473,7 +1560,9 @@ export default function BoardView({
                 }}
                 disabled={!!me?.turnRequested}
                 className={`relative group flex flex-col items-center justify-center transition-all duration-300 select-none w-full my-0.5 ${
-                  me?.turnRequested ? "cursor-default opacity-90" : "cursor-pointer hover:scale-105 active:scale-95"
+                  me?.turnRequested
+                    ? "cursor-default opacity-90"
+                    : "cursor-pointer hover:scale-105 active:scale-95"
                 }`}
                 title="Запросить ход"
               >
@@ -1482,7 +1571,9 @@ export default function BoardView({
                     src="/Dice.png?v=34"
                     alt="Кубик"
                     className={`object-contain filter relative z-10 w-10 h-10 ${
-                      me?.turnRequested ? "drop-shadow-[0_0_10px_rgba(245,158,11,0.6)]" : "opacity-75"
+                      me?.turnRequested
+                        ? "drop-shadow-[0_0_10px_rgba(245,158,11,0.6)]"
+                        : "opacity-75"
                     }`}
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/assets/ui/icon_loaded_dice.png";
@@ -1490,7 +1581,13 @@ export default function BoardView({
                   />
                 </div>
                 <div className="mt-0.5 text-center font-mono font-black uppercase tracking-wider text-[8.5px] md:text-[9.5px] leading-tight select-none">
-                  <span className={me?.turnRequested ? "text-amber-300 animate-pulse" : "text-[#00ffaa] hover:underline"}>
+                  <span
+                    className={
+                      me?.turnRequested
+                        ? "text-amber-300 animate-pulse"
+                        : "text-[#00ffaa] hover:underline"
+                    }
+                  >
                     {me?.turnRequested
                       ? me?.turnsRequested && me.turnsRequested > 1
                         ? `ЗАПРОШЕНО: ${me.turnsRequested}`
@@ -1647,7 +1744,13 @@ export default function BoardView({
               className="min-h-[46px] flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl bg-gradient-to-b from-[#081830]/90 to-[#020712]/95 border border-[#00f0ff]/40 hover:border-[#00f0ff] hover:shadow-[0_0_12px_rgba(0,240,255,0.4)] transition-all duration-150 active:scale-95 cursor-pointer text-[#00f0ff]"
               title="Выбор героя"
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-4 h-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
                 <path d="M12 2C6.48 2 2 6.48 2 12C2 15.5 3.8 18.6 6.5 20.4L7 17C7 16.4 7.4 16 8 16H16C16.6 16 17 16.4 17 17L17.5 20.4C20.2 18.6 22 15.5 22 12C22 6.48 17.52 2 12 2Z" />
                 <path d="M9 11L10 13H14L15 11" />
                 <line x1="8" y1="9" x2="10" y2="9" />
@@ -1691,7 +1794,9 @@ export default function BoardView({
                 {selectedCell.name}
               </div>
               <div className="bg-white/5 p-3 rounded-lg border border-white/5 text-[11px] leading-relaxed text-gray-300 font-sans">
-                <div className="text-[#00ffaa] font-bold mb-1">{cleanPrizeText(describeEffect(selectedCell))}</div>
+                <div className="text-[#00ffaa] font-bold mb-1">
+                  {cleanPrizeText(describeEffect(selectedCell))}
+                </div>
                 {cleanPrizeText(selectedCell.description) || "Обычная клетка."}
               </div>
               <div className="flex justify-between text-[10px] text-white/40 font-mono mt-1 pt-2 border-t border-white/5">
@@ -1890,7 +1995,9 @@ export default function BoardView({
                           ЭКО-РЕЖИМ (ФОН)
                         </span>
                         <span className="text-[9px] text-gray-500 block font-mono">
-                          {ecoMode ? "СТАТИЧНЫЙ ФОН (БЕЗ ЛАГОВ 60 FPS)" : "ЖИВОЙ АНИМИРОВАННЫЙ ВИДЕОФОН"}
+                          {ecoMode
+                            ? "СТАТИЧНЫЙ ФОН (БЕЗ ЛАГОВ 60 FPS)"
+                            : "ЖИВОЙ АНИМИРОВАННЫЙ ВИДЕОФОН"}
                         </span>
                       </div>
                     </div>
@@ -1903,7 +2010,9 @@ export default function BoardView({
                         setEcoMode(nextState);
                         try {
                           localStorage.setItem("hcg_eco_mode", String(nextState));
-                        } catch {}
+                        } catch {
+                          // Storage may be disabled in Telegram WebView; the current mode remains active.
+                        }
                       }}
                       className={`relative w-11 h-6 rounded-full p-1 transition-colors duration-300 cursor-pointer ${
                         ecoMode
@@ -1917,7 +2026,8 @@ export default function BoardView({
                     </button>
                   </div>
                   <p className="text-[10px] text-gray-400 leading-relaxed font-sans pl-6">
-                    Включите, если анимация поля подтормаживает или греется телефон. Видео заменится на сверхлегкую чёткую картинку.
+                    Включите, если анимация поля подтормаживает или греется телефон. Видео заменится
+                    на сверхлегкую чёткую картинку.
                   </p>
                 </div>
               </div>
@@ -2038,7 +2148,9 @@ export default function BoardView({
               <div className="text-yellow-400 font-bold uppercase text-xs flex items-center gap-1.5">
                 <span>🎁</span>
                 <span>
-                  {cleanPrizeText(bonusConfirmPlayer.activeBonus?.extra || bonusConfirmPlayer.activeBonus?.name)}
+                  {cleanPrizeText(
+                    bonusConfirmPlayer.activeBonus?.extra || bonusConfirmPlayer.activeBonus?.name
+                  )}
                 </span>
               </div>
               {bonusConfirmPlayer.activeBonus?.description && (
@@ -2102,7 +2214,6 @@ export default function BoardView({
           prizes={me?.prizeLog || []}
           onClose={() => setIsCabinetOpen(false)}
           onUpdateSkin={onUpdateSkin}
-          onUpdateHero={onUpdateHero}
           initialTab={cabinetTab}
         />
       )}

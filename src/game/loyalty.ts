@@ -51,5 +51,4 @@ export function syncPurchaseLoyalty(player: Player): void {
   player.loyaltyRank = loyaltyRankFromPurchases(n);
 }
 
-export const DISCOUNT_TABLE_TEXT =
-  "0–2 покупки — 0% · 3 — 3% · 8 — 5% · 15 — 7% · 25 — 10%";
+export const DISCOUNT_TABLE_TEXT = "0–2 покупки — 0% · 3 — 3% · 8 — 5% · 15 — 7% · 25 — 10%";

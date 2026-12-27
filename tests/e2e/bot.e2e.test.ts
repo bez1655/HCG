@@ -73,6 +73,7 @@ const answeredCallbacks: Array<{ text?: string }> = [];
 let updateQueue: unknown[] = [];
 let updateSeq = 1;
 let messageSeq = 1000;
+let pollRequests = 0;
 
 let tgServer: http.Server;
 let gameServer: ChildProcess;
@@ -113,6 +114,7 @@ function startTelegramStub(): Promise<void> {
           return reply({ id: 1, is_bot: true, username: "hcg_test_bot", first_name: "HCG" });
 
         case "getUpdates": {
+          pollRequests++;
           // Long-poll: hold the request briefly, then hand over anything queued.
           const deadline = Date.now() + 700;
           const poll = () => {
@@ -234,6 +236,7 @@ beforeAll(async () => {
       SESSION_SECRET,
       INTERNAL_API_SECRET: INTERNAL_SECRET,
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_API_ROOT: `http://127.0.0.1:${TG_PORT}`,
       TELEGRAM_ADMIN_USERNAME: `@${ADMIN_HANDLE}`,
       WEB_APP_URL: GAME_URL,
       LOG_LEVEL: "silent",
@@ -241,24 +244,32 @@ beforeAll(async () => {
     stdio: "ignore",
   });
 
+  let gameReady = false;
   for (let i = 0; i < 80; i++) {
+    if (gameServer.exitCode !== null)
+      throw new Error(`Game server exited (${gameServer.exitCode})`);
     try {
-      if ((await fetch(`${GAME_URL}/healthz`)).ok) break;
+      if ((await fetch(`${GAME_URL}/healthz`)).ok) {
+        gameReady = true;
+        break;
+      }
     } catch {
       /* not up yet */
     }
     await wait(250);
   }
 
-  // `detached` puts the bot in its own process group, so the whole group can
-  // be killed at teardown. Without it, tsx's child Node process survives
-  // SIGTERM and the suite hangs until the hook times out.
-  botProcess = spawn("npx", ["tsx", "src/index.ts"], {
+  if (!gameReady) throw new Error("Game server did not become ready");
+
+  // Run the locked local loader directly, without invoking npm or a registry.
+  botProcess = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     detached: true,
     cwd: path.join(ROOT, "bot"),
     env: {
       ...process.env,
       NODE_ENV: "test",
+      BOT_USE_PROXY: "0",
+      TELEGRAM_PROXY: "",
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
       TELEGRAM_API_ROOT: `http://127.0.0.1:${TG_PORT}`,
       INTERNAL_API_SECRET: INTERNAL_SECRET,
@@ -267,11 +278,25 @@ beforeAll(async () => {
       TELEGRAM_ADMIN_USERNAME: `@${ADMIN_HANDLE}`,
       DATA_DIR: dataDir,
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
 
-  // Let long-polling come up.
-  await wait(4000);
+  let output = "";
+  const capture = (chunk: Buffer) => {
+    output = (output + chunk.toString()).slice(-4000);
+  };
+  botProcess.stdout?.on("data", capture);
+  botProcess.stderr?.on("data", capture);
+  for (let i = 0; i < 100; i++) {
+    if (pollRequests > 0) return;
+    if (botProcess.exitCode !== null || botProcess.signalCode) {
+      throw new Error(
+        `Bot fixture exited (${botProcess.exitCode ?? botProcess.signalCode})\n${output}`
+      );
+    }
+    await wait(100);
+  }
+  throw new Error(`Bot fixture did not start polling\n${output}`);
 }, 60_000);
 
 /** Kill a detached child together with everything it spawned. */
@@ -344,7 +369,7 @@ describe("bot: registration request", () => {
     expect(toPlayer.some((m) => m.text.includes("Заявка отправлена"))).toBe(true);
   });
 
-  it("notifies the administrator with ЗАРЕГИСТРИРОВАТЬ / ОТКАЗАТЬ buttons", () => {
+  it("notifies the administrator with approve, reject and WHOIS callbacks", () => {
     const toAdmin = messagesTo(ADMIN_CHAT).filter((m) => m.text.includes("НОВАЯ ЗАЯВКА"));
     expect(toAdmin.length).toBe(1);
 
@@ -356,8 +381,11 @@ describe("bot: registration request", () => {
     expect(card.text).toContain(String(PLAYER_TG_ID));
 
     const buttons = (card.reply_markup?.inline_keyboard || []).flat();
-    expect(buttons.map((b) => b.text)).toEqual(["✅ ЗАРЕГИСТРИРОВАТЬ", "❌ ОТКАЗАТЬ"]);
-    expect(buttons[0].callback_data).toBe(`approve_reg:@${PLAYER_HANDLE}`);
+    expect(buttons.map(({ text, callback_data }) => ({ text, callback_data }))).toEqual([
+      { text: "✅ ЗАРЕГИСТРИРОВАТЬ", callback_data: `approve_reg:@${PLAYER_HANDLE}` },
+      { text: "❌ ОТКАЗАТЬ", callback_data: `reject_reg:@${PLAYER_HANDLE}` },
+      { text: "🔍 WHOIS / ПРОВЕРКА", callback_data: `whois_user:@${PLAYER_HANDLE}` },
+    ]);
   });
 
   it("does not spam the administrator when the player asks twice", async () => {
@@ -515,7 +543,7 @@ describe("bot: approval", () => {
     await deliver(textUpdate("/start", PLAYER));
 
     const greeting = messagesTo(PLAYER_CHAT, before)[0];
-    expect(greeting.text).toContain("Вы зарегистрированы");
+    expect(greeting.text).toContain("Ты в сетке");
 
     const buttons = (greeting.reply_markup?.inline_keyboard || []).flat();
     expect(buttons.some((b) => b.callback_data === "self_register")).toBe(false);
@@ -525,9 +553,9 @@ describe("bot: approval", () => {
   it("tells a player who asks again that they are already in", async () => {
     const before = sent.length;
     await deliver(textUpdate("/register", PLAYER));
-    expect(
-      messagesTo(PLAYER_CHAT, before).some((m) => m.text.includes("уже зарегистрированы"))
-    ).toBe(true);
+    expect(messagesTo(PLAYER_CHAT, before).some((m) => m.text.includes("Вы уже в игре"))).toBe(
+      true
+    );
   });
 });
 
