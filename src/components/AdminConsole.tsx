@@ -109,7 +109,6 @@ const CHIP_MODELS = Array.from({ length: 13 }, (_, i) => `/chips/chip_${i + 1}.s
 export default function AdminConsole({
   gameState,
   socket,
-  onUpdatePlayer,
   onRegisterPlayer,
   onDeletePlayer,
   onResetGame,
@@ -148,13 +147,19 @@ export default function AdminConsole({
   const getUnredeemedCoupons = (p: Player) => {
     if (!Array.isArray(p.prizeLog)) return [];
     return p.prizeLog.filter(
-      (r) => !r.redeemed && r.name !== "Ключ ядра" && typeof r.extra === "string" && r.extra.startsWith("HAP-")
+      (r) =>
+        !r.redeemed &&
+        r.name !== "Ключ ядра" &&
+        typeof r.extra === "string" &&
+        r.extra.startsWith("HAP-")
     );
   };
 
   const hasAnyUnredeemedPrize = (p: Player) => {
     if (p.activeBonus) return true;
-    return Array.isArray(p.prizeLog) && p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра");
+    return (
+      Array.isArray(p.prizeLog) && p.prizeLog.some((r) => !r.redeemed && r.name !== "Ключ ядра")
+    );
   };
 
   const getDisplayPrizeInfo = (p: Player) => {
@@ -236,7 +241,12 @@ export default function AdminConsole({
           next[p.id] = { cell: p.cell, name: p.name, color: p.color, chipImage: chip };
           changed = true;
         } else if (!e.dirty) {
-          if (e.cell !== p.cell || e.name !== p.name || e.color !== p.color || e.chipImage !== chip) {
+          if (
+            e.cell !== p.cell ||
+            e.name !== p.name ||
+            e.color !== p.color ||
+            e.chipImage !== chip
+          ) {
             next[p.id] = { cell: p.cell, name: p.name, color: p.color, chipImage: chip };
             changed = true;
           }
@@ -269,30 +279,48 @@ export default function AdminConsole({
 
   const handleSavePlayer = (pId: string) => {
     const edit = playerEdits[pId];
-    if (!edit) { setAdminNotice({ ok: false, text: "Нет данных строки." }); return; }
+    if (!edit) {
+      setAdminNotice({ ok: false, text: "Нет данных строки." });
+      return;
+    }
     const cell = Math.min(64, Math.max(0, Math.floor(Number(edit.cell))));
-    if (!Number.isFinite(cell)) { setAdminNotice({ ok: false, text: "Клетка: число 0-64." }); return; }
+    if (!Number.isFinite(cell)) {
+      setAdminNotice({ ok: false, text: "Клетка: число 0-64." });
+      return;
+    }
     const token = localStorage.getItem("hapstore_token") || "";
-    setAdminNotice({ ok: true, text: "Сохраняю клетку..." });
+    setAdminNotice({ ok: true, text: "Сохраняю параметры игрока…" });
     void apiFetch("/api/admin/set-player-cell", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" },
-      body: JSON.stringify({ playerId: pId, cell, token }),
-    }).then(async (r) => {
-      const data = await r.json().catch(() => ({}));
-      if (r.ok) {
-        playSound("success");
-        setAdminNotice({ ok: true, text: `Фишка на клетке ${cell}.` });
-        setPlayerEdits((prev) => ({ ...prev, [pId]: { ...edit, cell, dirty: false } }));
-      } else {
-        playSound("error");
-        setAdminNotice({ ok: false, text: data.error || `Ошибка ${r.status}` });
-        onUpdatePlayer({ id: pId, cell, name: edit.name, color: edit.color, chipImage: edit.chipImage });
-      }
-    }).catch(() => {
-      setAdminNotice({ ok: false, text: "Нет связи с сервером." });
-      onUpdatePlayer({ id: pId, cell, name: edit.name, color: edit.color, chipImage: edit.chipImage });
-    });
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: token ? `Bearer ${token}` : "",
+      },
+      body: JSON.stringify({
+        playerId: pId,
+        cell,
+        name: edit.name,
+        color: edit.color,
+        chipImage: edit.chipImage,
+      }),
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (r.ok) {
+          playSound("success");
+          setAdminNotice({ ok: true, text: `Параметры сохранены. Фишка на клетке ${cell}.` });
+          // Do not discard new input typed while the previous save was in flight.
+          setPlayerEdits((prev) =>
+            prev[pId] === edit ? { ...prev, [pId]: { ...edit, cell, dirty: false } } : prev
+          );
+        } else {
+          playSound("error");
+          setAdminNotice({ ok: false, text: data.error || `Ошибка ${r.status}` });
+        }
+      })
+      .catch(() => {
+        setAdminNotice({ ok: false, text: "Нет связи с сервером. Запись не подтверждена." });
+      });
   };
 
   const approveTurnUi = (pId: string, confirmBonus?: boolean, turns?: number) => {
@@ -858,70 +886,72 @@ export default function AdminConsole({
                   </span>
                 </div>
                 <p className="text-xs text-yellow-100/90 leading-relaxed font-sans">
-                  Игроки с активными бонусами или купонами из кейсов могут продолжить игру и сделать новый бросок только
-                  после того, как использовали их в реальной жизни и администратор подтвердил их использование.
+                  Игроки с активными бонусами или купонами из кейсов могут продолжить игру и сделать
+                  новый бросок только после того, как использовали их в реальной жизни и
+                  администратор подтвердил их использование.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                   {playersWithBonus.map((p) => {
                     const prizeInfo = getDisplayPrizeInfo(p);
                     return (
-                    <div
-                      key={p.id}
-                      className="bg-black/60 border border-yellow-500/40 rounded-lg p-3 flex flex-col justify-between gap-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-bold" style={{ color: p.color }}>
-                          {p.name}
-                        </span>
-                        <span className="text-[10px] font-mono text-yellow-400 font-bold bg-yellow-500/20 px-2 py-0.5 rounded flex items-center gap-1">
-                          {prizeInfo?.isCoupon ? "🎟️" : "🎁"} {prizeInfo?.title || "Приз"}
-                          {prizeInfo?.promoCode && (
-                            <span className="text-[#f5c542] font-black font-mono ml-1 select-all">
-                              ({prizeInfo.promoCode})
+                      <div
+                        key={p.id}
+                        className="bg-black/60 border border-yellow-500/40 rounded-lg p-3 flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-xs font-bold" style={{ color: p.color }}>
+                            {p.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-yellow-400 font-bold bg-yellow-500/20 px-2 py-0.5 rounded flex items-center gap-1">
+                            {prizeInfo?.isCoupon ? "🎟️" : "🎁"} {prizeInfo?.title || "Приз"}
+                            {prizeInfo?.promoCode && (
+                              <span className="text-[#f5c542] font-black font-mono ml-1 select-all">
+                                ({prizeInfo.promoCode})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-white/70 font-mono">
+                          {p.turnRequested ? (
+                            <span className="text-amber-300 font-bold animate-pulse">
+                              ⚠️ ЗАПРОШЕНО {Math.max(1, p.turnsRequested || 1)}{" "}
+                              {pluralizeTurns(Math.max(1, p.turnsRequested || 1))} (Ожидает списания
+                              бонуса)
                             </span>
+                          ) : turnsLeft(p) > 0 ? (
+                            <span className="text-emerald-400 font-bold">
+                              Одобрено {turnsLeft(p)} {pluralizeTurns(turnsLeft(p))}
+                            </span>
+                          ) : (
+                            <span className="text-white/40">Ход не затребован</span>
                           )}
-                        </span>
+                        </div>
+                        <div className="flex items-center gap-2 pt-1 border-t border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound("click");
+                              setBonusConfirmPlayer(p);
+                            }}
+                            className="flex-1 py-1.5 px-2 bg-yellow-500 text-black font-mono font-bold text-[10px] rounded hover:bg-yellow-400 transition cursor-pointer uppercase tracking-wider text-center"
+                          >
+                            Подтвердить использование и одобрить
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound("click");
+                              onConsumeBonus?.(p.id, prizeInfo?.promoCode || undefined);
+                            }}
+                            className="py-1.5 px-2 bg-white/10 border border-white/20 text-yellow-300 font-mono text-[10px] rounded hover:bg-white/20 transition cursor-pointer uppercase"
+                            title="Списать бонус или погасить купон"
+                          >
+                            Списать
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-white/70 font-mono">
-                        {p.turnRequested ? (
-                          <span className="text-amber-300 font-bold animate-pulse">
-                            ⚠️ ЗАПРОШЕНО {Math.max(1, p.turnsRequested || 1)}{" "}
-                            {pluralizeTurns(Math.max(1, p.turnsRequested || 1))} (Ожидает списания
-                            бонуса)
-                          </span>
-                        ) : turnsLeft(p) > 0 ? (
-                          <span className="text-emerald-400 font-bold">
-                            Одобрено {turnsLeft(p)} {pluralizeTurns(turnsLeft(p))}
-                          </span>
-                        ) : (
-                          <span className="text-white/40">Ход не затребован</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 pt-1 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSound("click");
-                            setBonusConfirmPlayer(p);
-                          }}
-                          className="flex-1 py-1.5 px-2 bg-yellow-500 text-black font-mono font-bold text-[10px] rounded hover:bg-yellow-400 transition cursor-pointer uppercase tracking-wider text-center"
-                        >
-                          Подтвердить использование и одобрить
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSound("click");
-                            onConsumeBonus?.(p.id, prizeInfo?.promoCode || undefined);
-                          }}
-                          className="py-1.5 px-2 bg-white/10 border border-white/20 text-yellow-300 font-mono text-[10px] rounded hover:bg-white/20 transition cursor-pointer uppercase"
-                          title="Списать бонус или погасить купон"
-                        >
-                          Списать
-                        </button>
-                      </div>
-                    </div>
-                  );})}
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -1079,7 +1109,10 @@ export default function AdminConsole({
                             ) : getUnredeemedCoupons(p).length > 0 ? (
                               <div className="flex flex-col gap-1.5 font-mono items-start">
                                 {getUnredeemedCoupons(p).map((c, idx) => (
-                                  <div key={idx} className="flex flex-col gap-0.5 bg-yellow-500/10 border border-yellow-500/30 p-1.5 rounded">
+                                  <div
+                                    key={idx}
+                                    className="flex flex-col gap-0.5 bg-yellow-500/10 border border-yellow-500/30 p-1.5 rounded"
+                                  >
                                     <span className="text-[9px] font-bold text-yellow-300 flex items-center gap-1">
                                       🎟️ {c.name}
                                     </span>
@@ -1106,7 +1139,9 @@ export default function AdminConsole({
                               <span className="text-[10px] text-[#e0e0e6]/30 font-mono">Нет</span>
                             )}
                             {(p.prizeLog?.length ?? 0) > 0 && (
-                              <div className="mt-1 text-[8px] text-yellow-200/70 font-mono">Кабинет: {p.prizeLog!.length}</div>
+                              <div className="mt-1 text-[8px] text-yellow-200/70 font-mono">
+                                Кабинет: {p.prizeLog!.length}
+                              </div>
                             )}
                             {((p.lapsCompleted || 0) > 0 || (p.confirmedLaps || 0) > 0) && (
                               <div className="mt-1 flex flex-wrap items-center gap-1 font-mono">
@@ -1342,98 +1377,101 @@ export default function AdminConsole({
       </div>
 
       {/* Admin Bonus Confirmation Modal */}
-      {bonusConfirmPlayer && (() => {
-        const prizeInfo = getDisplayPrizeInfo(bonusConfirmPlayer);
-        return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-none">
-          <div className="relative w-full max-w-md bg-[#151518] border-2 border-yellow-500/50 rounded-2xl p-6 shadow-[0_0_40px_rgba(234,179,8,0.25)] font-sans text-[#e0e0e6] space-y-4">
-            <div className="flex items-center gap-2 border-b border-yellow-500/20 pb-3 text-yellow-400 font-syne font-bold text-sm tracking-wider uppercase">
-              <Gift size={20} className="animate-bounce text-yellow-400" />
-              {prizeInfo?.isCoupon ? "КОНТРОЛЬ ПРИЗОВ: КУПОН ИЗ КЕЙСА" : "КОНТРОЛЬ ПРИЗОВ: НЕИСПОЛЬЗОВАННЫЙ БОНУС"}
-            </div>
+      {bonusConfirmPlayer &&
+        (() => {
+          const prizeInfo = getDisplayPrizeInfo(bonusConfirmPlayer);
+          return (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-none">
+              <div className="relative w-full max-w-md bg-[#151518] border-2 border-yellow-500/50 rounded-2xl p-6 shadow-[0_0_40px_rgba(234,179,8,0.25)] font-sans text-[#e0e0e6] space-y-4">
+                <div className="flex items-center gap-2 border-b border-yellow-500/20 pb-3 text-yellow-400 font-syne font-bold text-sm tracking-wider uppercase">
+                  <Gift size={20} className="animate-bounce text-yellow-400" />
+                  {prizeInfo?.isCoupon
+                    ? "КОНТРОЛЬ ПРИЗОВ: КУПОН ИЗ КЕЙСА"
+                    : "КОНТРОЛЬ ПРИЗОВ: НЕИСПОЛЬЗОВАННЫЙ БОНУС"}
+                </div>
 
-            <p className="text-xs text-white/80 leading-relaxed font-mono">
-              Участник{" "}
-              <span
-                className="font-bold text-[#00ffea]"
-                style={{ color: bonusConfirmPlayer.color }}
-              >
-                {bonusConfirmPlayer.name}
-              </span>{" "}
-              имеет неиспользованный приз/купон:
-            </p>
+                <p className="text-xs text-white/80 leading-relaxed font-mono">
+                  Участник{" "}
+                  <span
+                    className="font-bold text-[#00ffea]"
+                    style={{ color: bonusConfirmPlayer.color }}
+                  >
+                    {bonusConfirmPlayer.name}
+                  </span>{" "}
+                  имеет неиспользованный приз/купон:
+                </p>
 
-            <div className="bg-black/60 border border-yellow-500/30 rounded-xl p-3 space-y-1 font-mono text-xs">
-              <div className="text-yellow-400 font-bold uppercase text-xs flex items-center gap-1.5">
-                <span>{prizeInfo?.isCoupon ? "🎟️" : "🎁"}</span>
-                <span>
-                  {prizeInfo?.title || "Приз"}
-                </span>
+                <div className="bg-black/60 border border-yellow-500/30 rounded-xl p-3 space-y-1 font-mono text-xs">
+                  <div className="text-yellow-400 font-bold uppercase text-xs flex items-center gap-1.5">
+                    <span>{prizeInfo?.isCoupon ? "🎟️" : "🎁"}</span>
+                    <span>{prizeInfo?.title || "Приз"}</span>
+                  </div>
+                  {prizeInfo?.promoCode && (
+                    <div className="text-[#f5c542] font-black text-sm tracking-wider select-all">
+                      Промокод: {prizeInfo.promoCode}
+                    </div>
+                  )}
+                  {prizeInfo?.description && (
+                    <div className="text-white/60 text-[10px]">{prizeInfo.description}</div>
+                  )}
+                </div>
+
+                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3 text-[11px] text-yellow-200/90 leading-snug font-sans">
+                  ⚠️ <b>Правило игры:</b> Призовые суммы и бонусы не суммируются. Игрок может
+                  продолжить игру только после того, как использовал полученный бонус/купон в
+                  реальной жизни!
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-black/40 border border-white/10 rounded-lg px-3 py-2">
+                  <span className="text-[11px] font-mono text-white/70 uppercase tracking-wider">
+                    Сколько ходов выдать
+                  </span>
+                  <TurnCountPicker
+                    value={turnsFor(bonusConfirmPlayer)}
+                    onChange={(n) => setTurnsFor(bonusConfirmPlayer.id, n)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("success");
+                      approveTurnUi(bonusConfirmPlayer.id, true, turnsFor(bonusConfirmPlayer));
+                      setBonusConfirmPlayer(null);
+                    }}
+                    className="w-full btn py-2.5 px-3 bg-[#00ffea] text-black font-mono font-bold text-xs rounded-lg hover:bg-[#00ffea]/80 transition cursor-pointer uppercase tracking-wider shadow-[0_0_15px_rgba(0,255,170,0.3)]"
+                  >
+                    ✅ Подтвердить и выдать {turnsFor(bonusConfirmPlayer)}{" "}
+                    {pluralizeTurns(turnsFor(bonusConfirmPlayer))}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("click");
+                      onConsumeBonus?.(bonusConfirmPlayer.id, prizeInfo?.promoCode || undefined);
+                      setBonusConfirmPlayer(null);
+                    }}
+                    className="w-full btn py-2 px-3 bg-yellow-500/20 border border-yellow-500/40 text-yellow-300 font-mono text-xs rounded-lg hover:bg-yellow-500/30 transition cursor-pointer uppercase tracking-wider"
+                  >
+                    {prizeInfo?.isCoupon
+                      ? "🎟️ Погасить купон (без хода)"
+                      : "🎁 Списать бонус (без хода)"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBonusConfirmPlayer(null)}
+                    className="w-full btn py-2 px-3 bg-white/5 border border-white/10 text-white/60 font-mono text-xs rounded-lg hover:bg-white/10 transition cursor-pointer uppercase tracking-wider"
+                  >
+                    Отмена
+                  </button>
+                </div>
               </div>
-              {prizeInfo?.promoCode && (
-                <div className="text-[#f5c542] font-black text-sm tracking-wider select-all">
-                  Промокод: {prizeInfo.promoCode}
-                </div>
-              )}
-              {prizeInfo?.description && (
-                <div className="text-white/60 text-[10px]">
-                  {prizeInfo.description}
-                </div>
-              )}
             </div>
-
-            <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3 text-[11px] text-yellow-200/90 leading-snug font-sans">
-              ⚠️ <b>Правило игры:</b> Призовые суммы и бонусы не суммируются. Игрок может продолжить
-              игру только после того, как использовал полученный бонус/купон в реальной жизни!
-            </div>
-
-            <div className="flex items-center justify-between gap-2 bg-black/40 border border-white/10 rounded-lg px-3 py-2">
-              <span className="text-[11px] font-mono text-white/70 uppercase tracking-wider">
-                Сколько ходов выдать
-              </span>
-              <TurnCountPicker
-                value={turnsFor(bonusConfirmPlayer)}
-                onChange={(n) => setTurnsFor(bonusConfirmPlayer.id, n)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  playSound("success");
-                  approveTurnUi(bonusConfirmPlayer.id, true, turnsFor(bonusConfirmPlayer));
-                  setBonusConfirmPlayer(null);
-                }}
-                className="w-full btn py-2.5 px-3 bg-[#00ffea] text-black font-mono font-bold text-xs rounded-lg hover:bg-[#00ffea]/80 transition cursor-pointer uppercase tracking-wider shadow-[0_0_15px_rgba(0,255,170,0.3)]"
-              >
-                ✅ Подтвердить и выдать {turnsFor(bonusConfirmPlayer)}{" "}
-                {pluralizeTurns(turnsFor(bonusConfirmPlayer))}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playSound("click");
-                  onConsumeBonus?.(bonusConfirmPlayer.id, prizeInfo?.promoCode || undefined);
-                  setBonusConfirmPlayer(null);
-                }}
-                className="w-full btn py-2 px-3 bg-yellow-500/20 border border-yellow-500/40 text-yellow-300 font-mono text-xs rounded-lg hover:bg-yellow-500/30 transition cursor-pointer uppercase tracking-wider"
-              >
-                {prizeInfo?.isCoupon ? "🎟️ Погасить купон (без хода)" : "🎁 Списать бонус (без хода)"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setBonusConfirmPlayer(null)}
-                className="w-full btn py-2 px-3 bg-white/5 border border-white/10 text-white/60 font-mono text-xs rounded-lg hover:bg-white/10 transition cursor-pointer uppercase tracking-wider"
-              >
-                Отмена
-              </button>
-            </div>
-          </div>
-        </div>
-      );})()}
+          );
+        })()}
 
       {/* Footer */}
       <footer className="col-span-full border-t border-[#00ffea]/15 p-4 px-8 flex justify-between items-center font-mono text-[10px] text-[#00ffea]/40 bg-[#0B0E14] relative z-20">

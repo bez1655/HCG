@@ -128,7 +128,9 @@ export function resolveMove(
     const isPrize = (c?: Cell) => c && (c.type === CellType.FLASK || c.type === CellType.BITCOIN);
     if (!isPrize(cell)) {
       const prizeAhead = cells.find((c) => c.id === finalCell + 1 && isPrize(c));
-      const prizeBehind = !prizeAhead ? cells.find((c) => c.id === finalCell - 1 && isPrize(c)) : null;
+      const prizeBehind = !prizeAhead
+        ? cells.find((c) => c.id === finalCell - 1 && isPrize(c))
+        : null;
       const targetPrize = prizeAhead || prizeBehind;
       if (targetPrize) {
         finalCell = targetPrize.id;

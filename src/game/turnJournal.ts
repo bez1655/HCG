@@ -60,9 +60,7 @@ function matchPlayer(players: Player[], who: string): Player | undefined {
 
 function stampOf(log: GameLog): { at: number; timeLabel: string } {
   const t = log.timestamp || "";
-  const ru = t.match(
-    /(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
-  );
+  const ru = t.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (ru) {
     const [, dd, mm, yyyy, hh = "0", min = "0", ss = "0"] = ru;
     const at = new Date(
@@ -199,18 +197,17 @@ export function formatTurnJournalText(rows: TurnAskRow[]): string {
     return lines.join("\n");
   }
   rows.forEach((row, i) => {
-    const when = row.at > 1e11
-      ? new Date(row.at).toLocaleString("ru-RU", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : row.timeLabel || "дата неизвестна";
-    lines.push(
-      `${i + 1}. [${when}] ${who(row)} — просил ${row.requested}, ${statusRu(row)}`
-    );
+    const when =
+      row.at > 1e11
+        ? new Date(row.at).toLocaleString("ru-RU", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        : row.timeLabel || "дата неизвестна";
+    lines.push(`${i + 1}. [${when}] ${who(row)} — просил ${row.requested}, ${statusRu(row)}`);
   });
   return lines.join("\n");
 }
@@ -234,9 +231,7 @@ export function formatTurnJournalHtml(rows: TurnAskRow[]): string {
             minute: "2-digit",
           })
         : row.timeLabel || "дата неизвестна";
-    const w = row.alias
-      ? `${esc(row.alias)} (${esc(row.name)})`
-      : esc(row.name);
+    const w = row.alias ? `${esc(row.alias)} (${esc(row.name)})` : esc(row.name);
     return `${idx}. [${esc(when)}] ${w} — просил <b>${row.requested}</b>, ${esc(statusRu(row))}`;
   });
   return `${head}\n\n${body.join("\n")}`;

@@ -73,11 +73,15 @@ try {
 // tokens. Refusing http:// here is friendlier than an APK that silently fails
 // on every request.
 if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-  console.error(`\n❌ Адрес должен начинаться с https:// или http:// — получено "${parsed.protocol}//"\n`);
+  console.error(
+    `\n❌ Адрес должен начинаться с https:// или http:// — получено "${parsed.protocol}//"\n`
+  );
   process.exit(1);
 }
 if (parsed.protocol === "http:") {
-  console.warn(`\n⚠️ Предупреждение: адрес использует http:// — для боевого сервера рекомендуется https://\n`);
+  console.warn(
+    `\n⚠️ Предупреждение: адрес использует http:// — для боевого сервера рекомендуется https://\n`
+  );
 }
 
 console.log(`\n▸ Сервер игры: ${apiBase}`);
@@ -85,25 +89,34 @@ console.log("▸ Собираю веб-клиент из общих исходн
 
 fs.rmSync(WWW, { recursive: true, force: true });
 
-execFileSync(
-  "npx",
-  ["vite", "build", "--outDir", WWW, "--emptyOutDir"],
-  {
-    cwd: ROOT,
-    stdio: "inherit",
-    env: { ...process.env, VITE_API_BASE_URL: apiBase },
-  }
-);
+execFileSync("npx", ["vite", "build", "--mode", "standalone", "--outDir", WWW, "--emptyOutDir"], {
+  cwd: ROOT,
+  stdio: "inherit",
+  env: { ...process.env, VITE_API_BASE_URL: apiBase },
+});
+
+// An Android build must be able to render the login before network is ready.
+const index = fs.readFileSync(path.join(WWW, "index.html"), "utf8");
+if (/<(?:script|link)\b[^>]*\b(?:src|href)=["'](?:https?:)?\/\//i.test(index)) {
+  throw new Error("Standalone startup HTML references an external script or stylesheet");
+}
 
 // Verify rather than assume: if the origin did not make it into the bundle,
 // the APK is broken and this is the last cheap moment to notice.
 const assets = path.join(WWW, "assets");
-const bundles = fs.existsSync(assets)
-  ? fs.readdirSync(assets).filter((f) => f.endsWith(".js"))
-  : [];
-const baked = bundles.some((f) =>
-  fs.readFileSync(path.join(assets, f), "utf8").includes(apiBase)
-);
+const filenames = fs.existsSync(assets) ? fs.readdirSync(assets) : [];
+const hasExternalCssImport = filenames
+  .filter((f) => f.endsWith(".css"))
+  .some((f) =>
+    /@import\s*(?:url\(\s*)?["']?(?:https?:)?\/\//i.test(
+      fs.readFileSync(path.join(assets, f), "utf8")
+    )
+  );
+if (hasExternalCssImport) {
+  throw new Error("Standalone startup CSS imports an external stylesheet");
+}
+const bundles = filenames.filter((f) => f.endsWith(".js"));
+const baked = bundles.some((f) => fs.readFileSync(path.join(assets, f), "utf8").includes(apiBase));
 
 if (!baked) {
   console.error("\n❌ Адрес сервера не попал в сборку. Приложение не заработает.");

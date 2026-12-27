@@ -16,12 +16,7 @@ interface DropBoxModalProps {
   onClose: () => void;
 }
 
-export default function DropBoxModal({
-  cellId,
-  onPick,
-  result,
-  onClose,
-}: DropBoxModalProps) {
+export default function DropBoxModal({ cellId, onPick, result, onClose }: DropBoxModalProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -69,9 +64,7 @@ export default function DropBoxModal({
                 disabled={selectedIndex !== null || result !== null}
                 onClick={() => handleSelectBox(idx)}
                 className={`min-h-[7.5rem] rounded-xl border p-2 flex flex-col items-center justify-center gap-1 ${
-                  isPicked
-                    ? "border-[#f5c542] bg-[#f5c542]/15"
-                    : "border-white/20 bg-black/50"
+                  isPicked ? "border-[#f5c542] bg-[#f5c542]/15" : "border-white/20 bg-black/50"
                 }`}
               >
                 <span className="font-mono text-[9px] text-white/70">{NAMES[idx]}</span>
@@ -105,7 +98,9 @@ export default function DropBoxModal({
 
         {chosen?.promoCode && (
           <div className="w-full border border-[#f5c542] rounded-xl p-3 bg-[#f5c542]/10">
-            <div className="text-[10px] font-mono text-white/70 uppercase">Ваш купон в Hapstore</div>
+            <div className="text-[10px] font-mono text-white/70 uppercase">
+              Ваш купон в Hapstore
+            </div>
             <div className="font-mono font-black text-lg text-[#f5c542] tracking-widest break-all">
               {chosen.promoCode}
             </div>

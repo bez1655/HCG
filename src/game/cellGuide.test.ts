@@ -30,7 +30,9 @@ describe("describeEffect", () => {
   });
 
   it("бонус без значения — это дополнительный бросок", () => {
-    expect(describeEffect(cell({ type: CellType.BONUS, value: 0 }))).toContain("Дополнительный бросок");
+    expect(describeEffect(cell({ type: CellType.BONUS, value: 0 }))).toContain(
+      "Дополнительный бросок"
+    );
   });
 
   it("откат описывается как движение назад", () => {
@@ -56,9 +58,7 @@ describe("buildGuide на настоящих данных доски", () => {
    * иначе она врёт игроку — ровно то, ради чего данные берутся из cells.json.
    */
   it("клетка 7 показывает +4, как в игре", () => {
-    const teleport = guide
-      .flatMap((s) => s.entries)
-      .find((e) => e.cells.includes(7));
+    const teleport = guide.flatMap((s) => s.entries).find((e) => e.cells.includes(7));
     expect(teleport?.effect).toContain("4");
     expect(teleport?.effect).not.toContain("+3");
   });

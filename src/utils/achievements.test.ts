@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { getPlayerAchievements, getConfirmedLaps } from "./achievements";
-import { GameState, Player } from "../types";
+import { CellType, GameState, Player } from "../types";
 
 function mockPlayer(partial: Partial<Player> = {}): Player {
   return {
@@ -19,12 +19,26 @@ function mockPlayer(partial: Partial<Player> = {}): Player {
 function mockGameState(players: Player[]): GameState {
   return {
     players,
-    cells: [{ id: 0, name: "Start", type: "start" as any, x: 0, y: 0 }, { id: 64, name: "Core", type: "finish" as any, x: 100, y: 100 }],
+    cells: [
+      { id: 0, name: "Start", type: CellType.START, description: "", value: 0, x: 0, y: 0 },
+      {
+        id: 64,
+        name: "Core",
+        type: CellType.FINISH,
+        description: "",
+        value: 13800,
+        x: 100,
+        y: 100,
+      },
+    ],
     logs: [],
-    history: [],
+    chatMessages: [],
+    turnRequestUserId: null,
+    boardImage: null,
+    calibrationMode: false,
+    selectedCalibrationCellId: null,
     turnStatus: "waiting_roll",
     currentPlayerId: players[0]?.id || "",
-    round: 1,
   };
 }
 

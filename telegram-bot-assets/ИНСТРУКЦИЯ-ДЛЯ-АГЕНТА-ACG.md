@@ -8,14 +8,14 @@
 
 ## Что нельзя смешивать
 
-| | HCG | ACG (Али) |
-|---|---|---|
-| Каталог на VPS | `/var/www/hcg` | `/var/www/ali` (или актуальный путь Али) |
-| Контейнеры | `hcg_app` `hcg_bot` `hcg_proxy` | `ali_*` |
-| Домен | `hapstore.cyber-game.online` | `ali.bez12.store` |
-| Бот | свой токен, не HCG | свой токен в `.env` Али |
-| Package id APK | `store.bez12.hcg` | `store.bez12.ali` |
-| Порт | 3001→3000 | свой (часто 3002) |
+|                | HCG                             | ACG (Али)                                |
+| -------------- | ------------------------------- | ---------------------------------------- |
+| Каталог на VPS | `/var/www/hcg`                  | `/var/www/ali` (или актуальный путь Али) |
+| Контейнеры     | `hcg_app` `hcg_bot` `hcg_proxy` | `ali_*`                                  |
+| Домен          | `hapstore.cyber-game.online`    | `ali.bez12.store`                        |
+| Бот            | свой токен, не HCG              | свой токен в `.env` Али                  |
+| Package id APK | `store.bez12.hcg`               | `store.bez12.ali`                        |
+| Порт           | 3001→3000                       | свой (часто 3002)                        |
 
 `WEB_APP_URL` и `TELEGRAM_BOT_TOKEN` Али **не** должны указывать на HCG. Если бот Али открывает HCG — это баг, чини `.env` Али.
 
@@ -63,8 +63,8 @@ HCG-имена — ориентир, у Али файлы могут назыв�
    Тот же источник, что у команд `/set_admin` / `/list_admins`:
    - `TELEGRAM_ADMIN_USERNAME` из `.env`;
    - `{DATA_DIR}/admin_list.json`.  
-   Вынеси чтение в маленькую функцию (как `isTelegramAdminHandle(username, dataDir, envAdmin)`).  
-   **Не** вшивай конкретный @хендл в код.
+     Вынеси чтение в маленькую функцию (как `isTelegramAdminHandle(username, dataDir, envAdmin)`).
+     **Не** вшивай конкретный @хендл в код.
 
 3. **Клиент**  
    После успешного `/api/telegram/auth` выставить `userRole` из ответа сервера (`data.role`).  

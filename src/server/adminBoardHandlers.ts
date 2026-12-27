@@ -15,7 +15,14 @@ interface AdminBoardDependencies {
 export function registerAdminBoardHandlers(
   socket: Socket,
   isAdmin: boolean,
-  { getState, persistCalibration, addLog, saveState, broadcastState, broadcastSlices }: AdminBoardDependencies,
+  {
+    getState,
+    persistCalibration,
+    addLog,
+    saveState,
+    broadcastState,
+    broadcastSlices,
+  }: AdminBoardDependencies
 ) {
   if (!isAdmin) return;
 
@@ -78,9 +85,7 @@ export function registerAdminBoardHandlers(
     getState().boardImage = image;
     addLog({
       id: "board_img_" + Date.now(),
-      message: image
-        ? "🖼️ Фоновое изображение карты обновлено!"
-        : "🖼️ Установлен стандартный фон.",
+      message: image ? "🖼️ Фоновое изображение карты обновлено!" : "🖼️ Установлен стандартный фон.",
       timestamp: new Date().toLocaleTimeString(),
       type: "admin",
     });
