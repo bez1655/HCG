@@ -12,14 +12,14 @@
     "apk:release": "cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
-    "@capacitor/android": "^9.2.1",
-    "@capacitor/app": "^9.0.3",
-    "@capacitor/core": "^9.2.1",
-    "@capacitor/status-bar": "^9.0.3"
+    "@capacitor/android": "^8.5.1",
+    "@capacitor/app": "^8.0.1",
+    "@capacitor/core": "^8.5.1",
+    "@capacitor/status-bar": "^8.0.1"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
-    "@capacitor/cli": "^9.2.1"
+    "@capacitor/cli": "^8.5.1"
   },
   "overrides": {
     "cross-spawn": "7.1.2",

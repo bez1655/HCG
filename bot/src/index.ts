@@ -553,9 +553,7 @@ function helpFor(username?: string): string {
   return adminManager.isAdmin(username) ? ADMIN_HELP_TEXT : HELP_TEXT;
 }
 
-bot.command("help", (ctx) => {
-  ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" });
-});
+bot.command("help", (ctx) => ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" }));
 bot.hears(/^\/help(?:@\w+)?(?:\s|$)/i, (ctx) =>
   ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" })
 );
