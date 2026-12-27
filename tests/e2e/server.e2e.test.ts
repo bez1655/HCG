@@ -3226,6 +3226,18 @@ describe("players are never told about each other", () => {
       await expect.poll(() => toWorkgroup().length).toBe(1);
       expect(toWorkgroup()[0].text).toContain("@privacy_prize");
       expect(toAdmin().filter((m) => m.text === toWorkgroup()[0].text)).toHaveLength(1);
+      const playerInfo = await fetch(`${PV_URL}/api/admin/player-info?target=privacy_prize`, {
+        headers: internalHeaders,
+      });
+      expect(playerInfo.ok).toBe(true);
+      const info = await playerInfo.json();
+      expect(info.lines).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Ход №1.*63 → 64\n {2}🎁 Получен в этом ходу: МЕГА-КРИСТАЛЛ/s),
+        ])
+      );
+      expect(info.lines.filter((line: string) => line.includes("МЕГА-КРИСТАЛЛ"))).toHaveLength(1);
+
       await expect.poll(() => toGroup().some((m) => /🎲 63 ➔ <b>64<\/b>/.test(m.text))).toBe(true);
       expect(
         toGroup().some((m) =>
