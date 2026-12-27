@@ -203,7 +203,7 @@ const PLAYER = { username: PLAYER_HANDLE, id: PLAYER_TG_ID, chatId: PLAYER_CHAT 
 const ADMIN = { username: ADMIN_HANDLE, id: 987002, chatId: ADMIN_CHAT };
 
 /** Push an update and give the bot time to process it. */
-async function deliver(update: unknown, settleMs = 1500) {
+async function deliver(update: unknown, settleMs = 900) {
   updateQueue.push(update);
   await wait(settleMs);
 }
@@ -644,7 +644,7 @@ describe("bot: players export", () => {
   it("refuses /players to a non-admin", async () => {
     documents.length = 0;
     const before = sent.length;
-    await deliver(textUpdate("/players", PLAYER), 1500);
+    await deliver(textUpdate("/players", PLAYER), 900);
 
     expect(documents.length).toBe(0);
     expect(messagesTo(PLAYER_CHAT, before).some((m) => m.text.includes("нет прав"))).toBe(true);
@@ -663,7 +663,7 @@ describe("bot: players export", () => {
 describe("bot: help depends on who is asking", () => {
   it("shows the admin every command", async () => {
     const before = sent.length;
-    await deliver(textUpdate("/help", ADMIN), 1500);
+    await deliver(textUpdate("/help", ADMIN), 900);
 
     const help = messagesTo(ADMIN_CHAT, before).at(-1);
     expect(help).toBeTruthy();
@@ -678,7 +678,7 @@ describe("bot: help depends on who is asking", () => {
      * равно не мог: лишний повод пробовать чужие возможности.
      */
     const before = sent.length;
-    await deliver(textUpdate("/help", PLAYER), 1500);
+    await deliver(textUpdate("/help", PLAYER), 900);
 
     const help = messagesTo(PLAYER_CHAT, before).at(-1);
     expect(help).toBeTruthy();
