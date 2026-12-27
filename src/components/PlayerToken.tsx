@@ -10,9 +10,6 @@ interface PlayerTokenProps {
 }
 
 const PlayerToken = React.memo(({ player, isMe }: PlayerTokenProps) => {
-  const chipSrc =
-    (player.chipImage || "/chips/chip_1.svg").replace(/\.png$/i, ".svg") +
-    ((player.chipImage || "").includes("?") ? "" : "?v=dm2");
   const isFever = !!player.feverMode;
   const neonColor = isFever ? "#FFD700" : player.color || "#00ffaa";
   const isOnline = player.isOnline !== false;
@@ -28,15 +25,13 @@ const PlayerToken = React.memo(({ player, isMe }: PlayerTokenProps) => {
       <div
         className="absolute inset-0 rounded-full"
         style={{
-          boxShadow: isMe
-            ? `0 0 8px ${neonColor}`
-            : `0 0 4px ${neonColor}`,
+          boxShadow: isMe ? `0 0 8px ${neonColor}` : `0 0 4px ${neonColor}`,
           border: `1px solid ${neonColor}`,
         }}
       />
 
       <ChipImage
-        src={chipSrc}
+        src={player.chipImage || "/chips/chip_1.svg"}
         color={neonColor}
         label={`Фишка ${player.name}`}
         className="w-full h-full relative z-10 [&>svg]:w-full [&>svg]:h-full [&>svg]:object-contain"

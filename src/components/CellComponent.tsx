@@ -1,5 +1,5 @@
 import React from "react";
-import { motion } from "motion/react";
+import { motion, type PanInfo } from "motion/react";
 import { Cell, CellType, Player } from "../types";
 
 interface CellComponentProps {
@@ -12,6 +12,9 @@ interface CellComponentProps {
   onDragEnd: (event: any, info: any) => void;
   calibrationMode: boolean;
   isDropBox?: boolean;
+  boardElement?: HTMLDivElement | null;
+  onCalibrateMove?: (cellId: number, x: number, y: number) => void;
+  onCalibrateEnd?: (cellId: number, x: number, y: number) => void;
 }
 
 // Determine icon or symbol based on CellType
@@ -67,7 +70,19 @@ const CellComponent = React.memo(
     onDragEnd,
     calibrationMode,
     isDropBox = false,
+    boardElement,
+    onCalibrateMove,
+    onCalibrateEnd,
   }: CellComponentProps) => {
+    const coordinates = (info: PanInfo) => {
+      const rect = boardElement?.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) return null;
+      const clamp = (n: number) => Math.max(0, Math.min(100, n));
+      return {
+        x: clamp(((info.point.x - window.scrollX - rect.left) / rect.width) * 100),
+        y: clamp(((info.point.y - window.scrollY - rect.top) / rect.height) * 100),
+      };
+    };
     return (
       <motion.div
         key={cell.id}
@@ -79,7 +94,15 @@ const CellComponent = React.memo(
         onClick={onClick}
         drag={isDraggable ? true : false}
         dragMomentum={false}
-        onDragEnd={onDragEnd}
+        onDrag={(_event, info) => {
+          const point = coordinates(info);
+          if (isDraggable && point) onCalibrateMove?.(cell.id, point.x, point.y);
+        }}
+        onDragEnd={(event, info) => {
+          const point = coordinates(info);
+          if (isDraggable && point && onCalibrateEnd) onCalibrateEnd(cell.id, point.x, point.y);
+          else onDragEnd(event, info);
+        }}
       >
         {calibrationMode ? (
           <motion.div
@@ -164,7 +187,6 @@ const CellComponent = React.memo(
             transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
           />
         )}
-
       </motion.div>
     );
   }

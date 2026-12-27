@@ -89,6 +89,7 @@ export const botApproveTurnSchema = z.object({
   playerId: z.string().trim().min(1).max(64),
   admin: z.string().max(64).optional(),
   confirmBonusUse: z.boolean().optional(),
+  manualGrant: z.boolean().optional(),
   /**
    * How many rolls to open at once. Optional: older bot builds do not send it
    * and must keep working. The server clamps the value regardless.

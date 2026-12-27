@@ -16,6 +16,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { isIP } from "node:net";
 import { createLogger, errorContext } from "../utils/logger";
 import { normaliseHandle } from "../telegram/initData";
 import type { Player } from "../types";
@@ -159,54 +160,40 @@ export function isCloudflareEdgeIp(ip: string): boolean {
   return false;
 }
 
-/**
- * Extract client IP from Express request, checking reverse-proxy headers first.
- */
-export function extractClientIp(req: {
-  headers: Record<string, any>;
-  ip?: string;
-  socket?: { remoteAddress?: string };
-}): string {
-  // 1. Cloudflare Connecting IP & True-Client-IP (authoritative client IP when behind Cloudflare proxy)
-  const cfConnectingIp = req.headers["cf-connecting-ip"] || req.headers["true-client-ip"];
-  if (typeof cfConnectingIp === "string" && cfConnectingIp.trim()) {
-    const candidate = cleanIp(cfConnectingIp);
-    if (candidate && candidate !== "unknown" && !isCloudflareEdgeIp(candidate)) return candidate;
-  }
+/** Trust only explicitly configured proxy peers, not arbitrary private networks. */
+export function isTrustedProxyPeer(
+  raw: string,
+  configured = process.env.HCG_TRUSTED_PROXY_IPS || ""
+): boolean {
+  const ip = cleanIp(raw);
+  if (!isIP(ip)) return false;
+  const peers = ["127.0.0.1", "::1", ...configured.split(",").map(cleanIp)];
+  return peers.some((peer) => isIP(peer) !== 0 && peer === ip);
+}
 
-  // 2. X-Real-IP (standard Nginx / Caddy header for client IP)
-  const xRealIp = req.headers["x-real-ip"];
-  if (typeof xRealIp === "string" && xRealIp.trim()) {
-    const candidate = cleanIp(xRealIp);
-    if (candidate && candidate !== "unknown" && !isCloudflareEdgeIp(candidate)) return candidate;
-  }
+/** Resolve the first untrusted hop from right to left; never trust raw client headers. */
+export function extractClientIp(
+  req: {
+    headers: Record<string, unknown>;
+    ip?: string;
+    socket?: { remoteAddress?: string };
+  },
+  configured?: string
+): string {
+  const peer = cleanIp(req.socket?.remoteAddress || req.ip || "");
+  if (!isIP(peer)) return "unknown";
+  if (!req.socket?.remoteAddress || !isTrustedProxyPeer(peer, configured)) return peer;
 
-  // 3. X-Forwarded-For (can be comma-separated list: "client, proxy1, proxy2")
-  // Filter out localhost and intermediate Cloudflare proxy nodes so the real visitor IP is returned.
-  const xForwardedFor = req.headers["x-forwarded-for"];
-  if (typeof xForwardedFor === "string" && xForwardedFor.trim()) {
-    const parts = xForwardedFor.split(",");
-    for (const part of parts) {
-      const candidate = cleanIp(part);
-      if (
-        candidate &&
-        candidate !== "unknown" &&
-        candidate !== "127.0.0.1" &&
-        !isCloudflareEdgeIp(candidate)
-      ) {
-        return candidate;
-      }
-    }
-    const first = cleanIp(parts[0]);
-    if (first && first !== "unknown") return first;
-  } else if (Array.isArray(xForwardedFor) && xForwardedFor.length > 0) {
-    const first = cleanIp(String(xForwardedFor[0]));
-    if (first && first !== "unknown") return first;
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded !== "string" || forwarded.length > 4096) return peer;
+  const hops = forwarded.split(",").map(cleanIp);
+  let current = peer;
+  for (let i = hops.length - 1; i >= 0; i--) {
+    if (!isTrustedProxyPeer(current, configured)) break;
+    if (!isIP(hops[i])) return current;
+    current = hops[i];
   }
-
-  // 4. Express req.ip or socket remote address
-  const fallback = req.ip || req.socket?.remoteAddress;
-  return cleanIp(fallback || "unknown");
+  return current;
 }
 
 /** Format timestamp in Europe/Moscow time (MSK, UTC+3) */
@@ -458,7 +445,7 @@ function summarizeAccounts(accEntries: AccessEntry[]): AccountSummary[] {
   const map = new Map<string, AccountSummary>();
 
   for (const e of accEntries) {
-    let key = "";
+    let key: string;
     if (e.telegramId) key = `tg:${e.telegramId}`;
     else if (e.username) key = normaliseHandle(e.username);
     else if (e.playerId) key = `player:${e.playerId}`;
@@ -546,7 +533,8 @@ export function analyzeMultiAccounts(): {
       if (hasRegistered && (hasPending || hasUnregistered)) {
         severity = "critical";
         severityLabel = "🚨 КРИТИЧЕСКИЙ (Игрок + Заявка/Гость)";
-        description = "Зарегистрированный игрок делит IP с незарегистрированным аккаунтом или заявкой!";
+        description =
+          "Зарегистрированный игрок делит IP с незарегистрированным аккаунтом или заявкой!";
       } else if (hasPending && (hasPending || hasUnregistered)) {
         severity = "warning";
         severityLabel = "⚠️ ВЫСОКИЙ (Несколько заявок)";
@@ -659,7 +647,8 @@ export function getWhois(target: string): WhoisResult {
             : acc.status === "unregistered"
               ? "⚠️ Не зарегистрирован (гость ТГ)"
               : "🌐 Браузер";
-      const name = acc.playerName || acc.username || (acc.telegramId ? `ID:${acc.telegramId}` : "Гость");
+      const name =
+        acc.playerName || acc.username || (acc.telegramId ? `ID:${acc.telegramId}` : "Гость");
       lines.push(
         `• <b>${name}</b> [${statusIcon}]` +
           (acc.telegramId ? ` (TG ID: <code>${acc.telegramId}</code>)` : "") +
@@ -720,7 +709,9 @@ export function getWhois(target: string): WhoisResult {
   }
 
   const accountSummary = summarizeAccounts(matchedEntries)[0];
-  const userIps = Array.from(new Set(matchedEntries.map((e) => e.ip).filter((ip) => ip && ip !== "pre-seed")));
+  const userIps = Array.from(
+    new Set(matchedEntries.map((e) => e.ip).filter((ip) => ip && ip !== "pre-seed"))
+  );
 
   // Find all other accounts seen on ANY of these IPs!
   const connectedEntries: AccessEntry[] = [];
@@ -757,7 +748,9 @@ export function getWhois(target: string): WhoisResult {
     `Последний вход: ${formatMskTime(accountSummary.lastSeenAt)}`,
     "",
     `🌐 <b>Использованные IP (${userIps.length}):</b>`,
-    userIps.length > 0 ? userIps.map((ip) => `• <code>${ip}</code>`).join("\n") : "• (только начальная база)",
+    userIps.length > 0
+      ? userIps.map((ip) => `• <code>${ip}</code>`).join("\n")
+      : "• (только начальная база)",
     "",
   ];
 
@@ -772,7 +765,8 @@ export function getWhois(target: string): WhoisResult {
             : ca.status === "unregistered"
               ? "⚠️ Не зарегистрирован"
               : "🌐 Браузер";
-      const cName = ca.playerName || ca.username || (ca.telegramId ? `ID:${ca.telegramId}` : "Гость");
+      const cName =
+        ca.playerName || ca.username || (ca.telegramId ? `ID:${ca.telegramId}` : "Гость");
       lines.push(
         `• <b>${cName}</b> [${cStatus}]` +
           (ca.telegramId ? ` (ID: <code>${ca.telegramId}</code>)` : "") +
@@ -847,12 +841,17 @@ export function checkRegistrationMultiMatch(
         : acc.status === "pending"
           ? "⏳ Заявка"
           : "⚠️ Не зарегистрирован";
-    const title = acc.playerName || acc.username || (acc.telegramId ? `ID:${acc.telegramId}` : "Гость");
-    warnLines.push(`• <b>${title}</b> [${tag}]${acc.telegramId ? ` (ID: <code>${acc.telegramId}</code>)` : ""}`);
+    const title =
+      acc.playerName || acc.username || (acc.telegramId ? `ID:${acc.telegramId}` : "Гость");
+    warnLines.push(
+      `• <b>${title}</b> [${tag}]${acc.telegramId ? ` (ID: <code>${acc.telegramId}</code>)` : ""}`
+    );
   }
 
   if (hasRegisteredMatch) {
-    warnLines.push(`<i>⚠️ Внимание: на этом IP уже есть зарегистрированный игрок! Возможно создание твинка.</i>`);
+    warnLines.push(
+      `<i>⚠️ Внимание: на этом IP уже есть зарегистрированный игрок! Возможно создание твинка.</i>`
+    );
   }
 
   return {
@@ -913,7 +912,11 @@ export function generateMultiAccountsReportText(): string {
                 ? "НЕ ЗАРЕГИСТРИРОВАН (Открывал Mini App)"
                 : "БРАУЗЕР (Гость без TG)";
         const idStr = a.telegramId ? ` [TG ID: ${a.telegramId}]` : "";
-        const nameStr = a.playerName ? ` (Имя: ${a.playerName})` : a.firstName ? ` (Имя: ${a.firstName})` : "";
+        const nameStr = a.playerName
+          ? ` (Имя: ${a.playerName})`
+          : a.firstName
+            ? ` (Имя: ${a.firstName})`
+            : "";
         lines.push(`      • ${a.username || a.key}${idStr}${nameStr} — ${status}`);
         lines.push(`        Визитов: ${a.totalVisits}, посл. вход: ${formatMskTime(a.lastSeenAt)}`);
       }
@@ -1017,7 +1020,8 @@ export function importLogLines(lines: string[]): {
   let skipped = 0;
 
   // Regular expression for standard Combined Log Format
-  const clfRegex = /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^"\s]+)\s+[^"]*"\s+(\d+)\s+(\d+|-)\s+"([^"]*)"\s+"([^"]*)"/;
+  const clfRegex =
+    /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^"\s]+)\s+[^"]*"\s+(\d+)\s+(\d+|-)\s+"([^"]*)"\s+"([^"]*)"/;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();

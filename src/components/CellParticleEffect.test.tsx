@@ -55,9 +55,7 @@ describe("particle bursts never crash the board", () => {
 
   it("renders a special burst", () => {
     render(
-      <CellParticleEffect
-        bursts={[burst({ isSpecial: true, playerColor: "#38bdf8" }) as never]}
-      />
+      <CellParticleEffect bursts={[burst({ isSpecial: true, playerColor: "#38bdf8" }) as never]} />
     );
   });
 
@@ -66,11 +64,13 @@ describe("particle bursts never crash the board", () => {
     // the normal case, not an edge case.
     render(
       <CellParticleEffect
-        bursts={[
-          burst({ id: "a", playerColor: "#059669" }),
-          burst({ id: "b", cellType: CellType.BONUS, isSpecial: true, playerColor: "#f5c542" }),
-          burst({ id: "c", cellType: CellType.SNAKE }),
-        ] as never}
+        bursts={
+          [
+            burst({ id: "a", playerColor: "#059669" }),
+            burst({ id: "b", cellType: CellType.BONUS, isSpecial: true, playerColor: "#f5c542" }),
+            burst({ id: "c", cellType: CellType.SNAKE }),
+          ] as never
+        }
       />
     );
   });

@@ -172,15 +172,27 @@ export function createQuestEncounter(cellId: number): QuestEncounter {
     ],
   });
   if (cellId === 20) {
-    return common("quest_20", "Чёрный канал", "В переулке открылся джек. Кто первый — тот качает героя.");
+    return common(
+      "quest_20",
+      "Чёрный канал",
+      "В переулке открылся джек. Кто первый — тот качает героя."
+    );
   }
   if (cellId === 36) {
-    return common("quest_36", "Код шпиля", "Лифт корпорации просит жест. Один верный — и опыт твой.");
+    return common(
+      "quest_36",
+      "Код шпиля",
+      "Лифт корпорации просит жест. Один верный — и опыт твой."
+    );
   }
   if (cellId === 50) {
     return common("quest_50", "Ночной рейд", "Крыша. Дождь. Нужен пароль сектора.");
   }
-  return common("quest_6", "Первый джек-ин", "Город впускает только тех, кто уже купил ход. Дальше — прокачка.");
+  return common(
+    "quest_6",
+    "Первый джек-ин",
+    "Город впускает только тех, кто уже купил ход. Дальше — прокачка."
+  );
 }
 
 function nextAhead(from: number, ids: readonly number[]): number | null {
@@ -255,7 +267,14 @@ export function resolveEncounterChoice(
   ensurePlayerRpg(player);
   const session = player.pendingEncounter;
   if (!session || session.resolved) {
-    return session || { cellId: player.cell, type: "merchant", resolved: true, resultMessage: "Нет события." };
+    return (
+      session || {
+        cellId: player.cell,
+        type: "merchant",
+        resolved: true,
+        resultMessage: "Нет события.",
+      }
+    );
   }
 
   if (session.type === "merchant") {

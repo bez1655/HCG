@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  getLoyaltyDiscountPercent,
-  loyaltyRankFromPurchases,
-} from "./loyalty";
+import { getLoyaltyDiscountPercent, loyaltyRankFromPurchases } from "./loyalty";
 
 describe("Hapstore purchase discount", () => {
   it("matches the agreed scale", () => {

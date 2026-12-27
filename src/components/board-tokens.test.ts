@@ -73,7 +73,18 @@ describe("фишки на доске", () => {
     const dir = path.resolve(__dirname, "..", "..", "public", "chips");
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".svg"));
 
-    expect(files.length, "ожидается 13 моделей фишек").toBe(13);
+    const expected = Array.from({ length: 17 }, (_, i) => `chip_${i + 1}.svg`).sort();
+    expect(files.sort(), "ожидается полный оригинальный каталог SVG").toEqual(expected);
+    const models = path.join(dir, "models");
+    expect(fs.readdirSync(models).sort()).toEqual(
+      expected.map((name) => name.replace(/\.svg$/, ".glb")).sort()
+    );
+    for (const name of expected) {
+      const binary = fs.readFileSync(path.join(models, name.replace(/\.svg$/, ".glb")));
+      expect(binary.subarray(0, 4).toString()).toBe("glTF");
+      expect(binary.readUInt32LE(4)).toBe(2);
+      expect(binary.readUInt32LE(8)).toBe(binary.length);
+    }
 
     for (const f of files) {
       const svg = fs.readFileSync(path.join(dir, f), "utf-8");

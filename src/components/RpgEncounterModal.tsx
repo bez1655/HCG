@@ -28,8 +28,8 @@ export default function RpgEncounterModal({ session, onChoose, onClose }: Props)
           <>
             <p className="text-white/80 mb-3 leading-relaxed">{session.boss.description}</p>
             <p className="text-white/50 mb-3">
-              Одна проверка D20 + {session.boss.weakness.toUpperCase()} против сложности {session.boss.dc}.
-              Награда — опыт и очки лояльности, не ход.
+              Одна проверка D20 + {session.boss.weakness.toUpperCase()} против сложности{" "}
+              {session.boss.dc}. Награда — опыт и очки лояльности, не ход.
             </p>
             <button
               type="button"
