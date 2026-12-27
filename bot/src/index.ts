@@ -553,7 +553,28 @@ function helpFor(username?: string): string {
   return adminManager.isAdmin(username) ? ADMIN_HELP_TEXT : HELP_TEXT;
 }
 
-bot.help((ctx) => ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" }));
+bot.command("help", (ctx) => {
+  ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" });
+});
+bot.hears(/^\/help(?:@\w+)?(?:\s|$)/i, (ctx) =>
+  ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" })
+);
+bot.on("text", async (ctx, next) => {
+  const text = String(ctx.message?.text || "").trim();
+  if (/^\/help(?:@\w+)?(?:\s|$)/i.test(text)) {
+    await ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" });
+    return;
+  }
+  if (/^\/players(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (!adminManager.isAdmin(ctx.from?.username)) {
+      await ctx.reply("⛔ У вас нет прав администратора для выполнения этой команды.");
+      return;
+    }
+    await sendPlayersExport(ctx);
+    return;
+  }
+  await next();
+});
 
 bot.action("show_help", async (ctx) => {
   await ctx.answerCbQuery();
@@ -778,7 +799,9 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
 async function sendPlayersExport(ctx: any) {
   try {
     const res = await internalFetch("/api/admin/players-export");
-    if (!res.ok) return ctx.reply("❌ Не удалось получить список игроков.");
+    if (!res.ok) {
+      return ctx.reply("❌ Не удалось получить список игроков.");
+    }
 
     const data = (await res.json()) as {
       csv?: string;
@@ -791,7 +814,10 @@ async function sendPlayersExport(ctx: any) {
     }
 
     const stamp = new Date().toISOString().slice(0, 10);
-    await ctx.replyWithDocument(
+    const chatId = ctx.chat?.id;
+    if (!chatId) return ctx.reply("❌ Не удалось определить чат для выгрузки.");
+    await bot.telegram.sendDocument(
+      chatId,
       {
         source: Buffer.from(data.csv, "utf-8"),
         filename: `HCG-игроки-${stamp}.csv`,
@@ -809,7 +835,12 @@ async function sendPlayersExport(ctx: any) {
   }
 }
 
-bot.command("players", adminManager.middleware(), (ctx) => sendPlayersExport(ctx));
+bot.command("players", adminManager.middleware(), (ctx) => {
+  return sendPlayersExport(ctx);
+});
+bot.hears(/^\/players(?:@\w+)?(?:\s|$)/i, adminManager.middleware(), (ctx) =>
+  sendPlayersExport(ctx)
+);
 
 bot.action("export_players", async (ctx) => {
   if (!adminManager.isAdmin(ctx.from.username)) {
