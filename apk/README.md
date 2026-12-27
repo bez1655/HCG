@@ -36,7 +36,7 @@ Telegram, и наоборот.
 
 ## Что нужно один раз установить
 
-1. **Node.js 20 или новее** — https://nodejs.org (кнопка LTS)
+1. **Node.js 24 или новее** — https://nodejs.org (кнопка LTS)
 2. **Android Studio** — https://developer.android.com/studio
    При первом запуске он сам предложит скачать SDK — согласитесь.
 3. **JDK 17** — обычно ставится вместе с Android Studio.
