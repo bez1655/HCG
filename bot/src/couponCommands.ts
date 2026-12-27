@@ -29,9 +29,8 @@ export function registerCouponCommands(
     )
   );
 
-  bot.action("hcg_coupon_help", requireCallbackAdmin, async (ctx) => {
-    await ctx.answerCbQuery();
-    if (!ctx.chat) return;
+  async function promptCoupon(ctx: Context) {
+    if (!ctx.chat || !ctx.from) return;
     const prompt = await ctx.reply("Ответь на это сообщение точным кодом HAP-…", {
       reply_markup: { force_reply: true, input_field_placeholder: "HAP-…" },
     });
@@ -46,6 +45,11 @@ export function registerCouponCommands(
       if (oldest !== undefined) waiting.delete(oldest);
     }
     waiting.set(key, { messageId: prompt.message_id, expiresAt: now + 5 * 60_000 });
+  }
+
+  bot.action("hcg_coupon_help", requireCallbackAdmin, async (ctx) => {
+    await ctx.answerCbQuery().catch(() => undefined);
+    await promptCoupon(ctx);
   });
 
   bot.on("text", async (ctx, next) => {
@@ -90,4 +94,7 @@ export function registerCouponCommands(
       return ctx.reply("Не удалось подтвердить результат на сервере. Повтор безопасен.");
     }
   });
+
+  // The private reply keyboard uses this same prompt and confirmation flow.
+  return promptCoupon;
 }

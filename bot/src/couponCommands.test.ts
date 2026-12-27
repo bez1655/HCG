@@ -65,7 +65,7 @@ it("the button accepts only a reply to its prompt from the same chat and user", 
   const ctx = {
     from: { id: 2 },
     chat: { id: 2 },
-    answerCbQuery: vi.fn(),
+    answerCbQuery: vi.fn(async () => undefined),
     reply: vi.fn(async () => ({ message_id: 50 })),
   };
   await bot.action.mock.calls[0][2](ctx);
@@ -80,6 +80,29 @@ it("the button accepts only a reply to its prompt from the same chat and user", 
   await consume({ ...ctx, message: replyTo(49) }, next);
   expect(guard).not.toHaveBeenCalled();
   await consume({ ...ctx, message: replyTo(50) }, next);
+  expect(guard).toHaveBeenCalledOnce();
+  expect(ctx.reply.mock.calls[1][1].reply_markup.inline_keyboard[0][0].callback_data).toBe(
+    "hcg_rc:2:HAP-ABC"
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("shares the text-menu coupon prompt without redeeming before confirmation", async () => {
+  const bot = { command: vi.fn(), action: vi.fn(), on: vi.fn() };
+  const fetch = vi.fn();
+  const guard = vi.fn(async (_ctx, next) => next());
+  const promptCoupon = registerCouponCommands(bot as never, guard, guard, fetch);
+  const ctx = {
+    from: { id: 2 },
+    chat: { id: 2, type: "private" },
+    reply: vi.fn(async () => ({ message_id: 50 })),
+  };
+  await promptCoupon(ctx as never);
+  const consume = bot.on.mock.calls[0][1];
+  await consume(
+    { ...ctx, message: { text: "hap-abc", reply_to_message: { message_id: 50 } } },
+    vi.fn()
+  );
   expect(guard).toHaveBeenCalledOnce();
   expect(ctx.reply.mock.calls[1][1].reply_markup.inline_keyboard[0][0].callback_data).toBe(
     "hcg_rc:2:HAP-ABC"
