@@ -1,4 +1,5 @@
 import { registerCouponCommands } from "./couponCommands.js";
+import { adminMenuMarkup, isPrivateAdmin, registerPrivateAdminMenu } from "./adminMenu.js";
 import { Telegraf, Markup, type Context } from "telegraf";
 import fs from "fs";
 import path from "path";
@@ -347,6 +348,9 @@ bot.start(async (ctx) => {
   // один раз и тут же удаляется: пока игрок не написал боту, отправить ему
   // ничего нельзя, поэтому первый /start — единственный момент для этого.
   await deliverPendingCredentials(ctx);
+  if (isPrivateAdmin(ctx, (username) => adminManager.isAdmin(username))) {
+    await ctx.reply("Меню администратора", adminMenuMarkup());
+  }
 });
 
 /**
@@ -511,6 +515,7 @@ const ADMIN_HELP_TEXT =
   "Покупка открывает ход. Героя качают боссы 16/32/48/63. Ядро — 64.\n" +
   "/hero — уровень, ранг, скидка. Рассылка об обновлении — команда /update.\n\n" +
   "<b>Что ждёт решения</b>\n" +
+  "/menu — постоянное меню в личном чате\n" +
   "/requests — сводка: заявки, запросы ходов, невыданные призы\n" +
   "/pending — заявки на регистрацию с кнопками\n" +
   "/players — выгрузить полный список игроков файлом\n\n" +
@@ -555,11 +560,16 @@ function helpFor(username?: string): string {
   return adminManager.isAdmin(username) ? ADMIN_HELP_TEXT : HELP_TEXT;
 }
 
-bot.help((ctx) => ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" }));
+function replyRoleHelp(ctx: Context) {
+  return ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" });
+}
+
+bot.help(replyRoleHelp);
 
 bot.action("show_help", async (ctx) => {
-  await ctx.answerCbQuery();
-  await ctx.reply(helpFor(ctx.from?.username), { parse_mode: "HTML" });
+  // An expired callback acknowledgement must not suppress the help reply.
+  await ctx.answerCbQuery().catch(() => undefined);
+  await replyRoleHelp(ctx);
 });
 
 // ---------------------------------------------------------------------------
@@ -606,7 +616,7 @@ bot.command("admin_logs", adminManager.middleware(), async (ctx) => {
 });
 
 /** Registration requests still awaiting a decision. */
-bot.command("pending", adminManager.middleware(), async (ctx) => {
+async function replyPending(ctx: Context) {
   try {
     const res = await internalFetch("/api/admin/registration-requests");
     if (!res.ok) return ctx.reply("❌ Не удалось получить список заявок.");
@@ -655,7 +665,9 @@ bot.command("pending", adminManager.middleware(), async (ctx) => {
   } catch (e: any) {
     return ctx.reply(`⚠️ Ошибка связи с сервером: ${e.message}`);
   }
-});
+}
+
+bot.command("pending", adminManager.middleware(), replyPending);
 
 /**
  * Admin command: /requests — что ждёт решения прямо сейчас.
@@ -667,7 +679,7 @@ bot.command("pending", adminManager.middleware(), async (ctx) => {
  * Здесь всё одним экраном, а под каждым запросом хода — рабочие кнопки, те
  * же, что приходят вместе с самим запросом.
  */
-bot.command("requests", adminManager.middleware(), async (ctx) => {
+async function replyRequests(ctx: Context) {
   try {
     const res = await internalFetch("/api/admin/pending-summary");
     if (!res.ok) return ctx.reply("❌ Не удалось получить сводку.");
@@ -767,7 +779,9 @@ bot.command("requests", adminManager.middleware(), async (ctx) => {
   } catch (e: any) {
     return ctx.reply(`⚠️ Ошибка связи с сервером: ${e.message}`);
   }
-});
+}
+
+bot.command("requests", adminManager.middleware(), replyRequests);
 
 /**
  * Выгрузка полного списка игроков файлом.
@@ -1191,11 +1205,8 @@ bot.command("proxies", adminManager.middleware(), async (ctx) => {
   return ctx.reply(formatWorkingProxies(list), { parse_mode: "HTML" });
 });
 
-/**
- * /history <кого> — все перемещения одного игрока.
- */
-bot.command("journal", adminManager.middleware(), async (ctx) => {
-  const target = ctx.message.text.replace(/^\/journal(@\S+)?\s*/i, "").trim();
+/** Shared turn-journal handler; the menu requests its complete file. */
+async function replyJournal(ctx: Context, target: string, download = false) {
   try {
     const q = target ? `?target=${encodeURIComponent(target)}` : "";
     const res = await internalFetch(`/api/admin/turn-journal${q}`);
@@ -1213,7 +1224,8 @@ bot.command("journal", adminManager.middleware(), async (ctx) => {
     }
     await ctx.reply(data.html || "Пусто", { parse_mode: "HTML" });
     const full = data.text || "";
-    if (full.length > 3500 || (data.total && data.total > 40)) {
+    if (download && !full) return ctx.reply("Журнал пуст или файл недоступен.");
+    if (download || full.length > 3500 || (data.total && data.total > 40)) {
       const stamp = new Date().toISOString().slice(0, 10);
       await ctx.replyWithDocument({
         source: Buffer.from(full, "utf-8"),
@@ -1223,6 +1235,11 @@ bot.command("journal", adminManager.middleware(), async (ctx) => {
   } catch (e: any) {
     return ctx.reply(`⚠️ Ошибка связи с сервером: ${e.message}`);
   }
+}
+
+bot.command("journal", adminManager.middleware(), async (ctx) => {
+  const target = ctx.message.text.replace(/^\/journal(@\S+)?\s*/i, "").trim();
+  return replyJournal(ctx, target);
 });
 
 bot.command("history", adminManager.middleware(), async (ctx) => {
@@ -1289,16 +1306,6 @@ bot.command("prizes", adminManager.middleware(), async (ctx) => {
   }
 });
 
-registerCouponCommands(
-  bot,
-  adminManager.middleware(),
-  async (ctx, next) => {
-    if (await adminManager.callbackAdminHandle(ctx)) return next();
-    return ctx.answerCbQuery("Только уполномоченный администратор.", { show_alert: true });
-  },
-  internalFetch
-);
-
 bot.command("redeem", adminManager.middleware(), async (ctx) => {
   const raw = ctx.message.text.replace(/^\/redeem(@\S+)?\s*/i, "").trim();
   if (!raw) {
@@ -1330,7 +1337,7 @@ bot.command("redeem", adminManager.middleware(), async (ctx) => {
   }
 });
 
-bot.command("report", adminManager.middleware(), async (ctx) => {
+async function replyDailyReport(ctx: Context) {
   try {
     const res = await internalFetch("/api/admin/daily-report");
     const data = (await res.json()) as { success?: boolean; html?: string; error?: string };
@@ -1341,7 +1348,31 @@ bot.command("report", adminManager.middleware(), async (ctx) => {
   } catch (e: any) {
     return ctx.reply(`⚠️ ${e.message}`);
   }
+}
+
+bot.command("report", adminManager.middleware(), replyDailyReport);
+
+// Register the exact-label menu before the coupon reply-to-message consumer.
+// This keeps navigation available even when a coupon input prompt is active.
+registerPrivateAdminMenu(bot, (username) => adminManager.isAdmin(username), {
+  pending: replyPending,
+  requests: replyRequests,
+  players: sendPlayersExport,
+  report: replyDailyReport,
+  journal: (ctx) => replyJournal(ctx, "", true),
+  coupon: (ctx) => promptCoupon(ctx),
+  help: replyRoleHelp,
 });
+
+const promptCoupon = registerCouponCommands(
+  bot,
+  adminManager.middleware(),
+  async (ctx, next) => {
+    if (await adminManager.callbackAdminHandle(ctx)) return next();
+    return ctx.answerCbQuery("Только уполномоченный администратор.", { show_alert: true });
+  },
+  internalFetch
+);
 
 /**
  * /multis — анализ мультиаккаунтов и подозрительных IP-адресов.
