@@ -1,3 +1,4 @@
+import type { SkinUpdateAck } from "./game/skins";
 import React, { useState, useEffect, useRef } from "react";
 import { io, Socket } from "socket.io-client";
 import { GameState, DropBoxOption, RpgEncounterSession, CharacterClass } from "./types";
@@ -819,10 +820,28 @@ export default function App() {
       });
   };
 
-  const handleUpdateSkin = (chipImage: string, color: string) => {
-    if (socket) {
-      socket.emit("player:update_skin", { chipImage, color });
+  const handleUpdateSkin = (chipImage: string, color: string): Promise<SkinUpdateAck> => {
+    if (!socket?.connected) {
+      return Promise.resolve({ ok: false, error: "Нет связи с сервером. Повторите попытку." });
     }
+    return new Promise((resolve) => {
+      socket
+        .timeout(5000)
+        .emit(
+          "player:update_skin",
+          { chipImage, color },
+          (error: Error | null, result?: SkinUpdateAck) => {
+            resolve(
+              !error && result
+                ? result
+                : {
+                    ok: false,
+                    error: "Сервер не подтвердил запись. Проверьте облик и повторите попытку.",
+                  }
+            );
+          }
+        );
+    });
   };
 
   const handleUpdateHero = (data: {

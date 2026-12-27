@@ -95,6 +95,16 @@ jobs:
         working-directory: ./bot
         run: npm ci && npm audit --audit-level=high
 
+      - name: Audit Android tooling dependencies
+        if: ${{ !cancelled() }}
+        working-directory: ./apk
+        run: npm ci && npm audit --audit-level=high
+
+      - name: Audit proxy harvester dependencies
+        if: ${{ !cancelled() }}
+        working-directory: ./proxy-harvester
+        run: npm ci && npm audit --audit-level=high
+
   secrets:
     name: Secret scanning
     runs-on: ubuntu-latest

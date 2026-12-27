@@ -1,3 +1,4 @@
+import type { SkinUpdateAck } from "../game/skins";
 import React, { useState } from "react";
 import { X, Gift, Award, Sparkles, Check } from "lucide-react";
 import { GameState, Player, PrizeRecord } from "../types";
@@ -7,7 +8,13 @@ import { getPlayerAchievements } from "../utils/achievements";
 import PlayerAchievementBadges from "./PlayerAchievementBadges";
 import ChipImage from "./ChipImage";
 import LapMedal, { getConfirmedLaps } from "./LapMedal";
-import { CYBER_SKINS, CYBER_NEON_COLORS, getSkinBySrc } from "../game/skins";
+import {
+  CYBER_SKINS,
+  CYBER_NEON_COLORS,
+  getSkinBySrc,
+  normalizeChipImage,
+  normalizeSkinColor,
+} from "../game/skins";
 import { playSound } from "../utils/sounds";
 import { hapticNotification, hapticSelection } from "../utils/haptics";
 
@@ -16,7 +23,7 @@ interface PlayerCabinetProps {
   gameState: GameState;
   prizes: PrizeRecord[];
   onClose: () => void;
-  onUpdateSkin?: (chipImage: string, color: string) => void;
+  onUpdateSkin?: (chipImage: string, color: string) => Promise<SkinUpdateAck>;
   initialTab?: "prizes" | "badges" | "skins" | "hero";
 }
 
@@ -34,11 +41,39 @@ export default function PlayerCabinet({
   const rows = [...prizes].filter((r) => r.name !== "Ключ ядра").reverse();
 
   // Custom skin & color state
-  const [selectedChip, setSelectedChip] = useState<string>(me?.chipImage || "/chips/chip_1.svg");
-  const [selectedColor, setSelectedColor] = useState<string>(me?.color || "#00ffaa");
+  const [selectedChip, setSelectedChip] = useState<string>(getSkinBySrc(me?.chipImage).src);
+  const [selectedColor, setSelectedColor] = useState<string>(
+    normalizeSkinColor(me?.color) ?? "#00ffaa"
+  );
+  const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const currentSkin = getSkinBySrc(selectedChip);
+
+  async function saveSkin() {
+    if (!onUpdateSkin || isSaving) return;
+    setIsSaving(true);
+    setIsSaved(false);
+    setSaveError(null);
+    playSound("click");
+    try {
+      const result = await onUpdateSkin(selectedChip, selectedColor);
+      if (result.ok === false) {
+        setSaveError(result.error);
+        hapticNotification("error");
+        return;
+      }
+      setSelectedChip(result.chipImage);
+      setSelectedColor(result.color);
+      hapticNotification("success");
+      setIsSaved(true);
+    } catch {
+      setSaveError("Ошибка связи. Облик не подтверждён.");
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   return (
     <div className="absolute inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 pointer-events-auto">
@@ -243,9 +278,12 @@ export default function PlayerCabinet({
                   return (
                     <button
                       key={col.hex}
+                      disabled={isSaving}
                       type="button"
                       onClick={() => {
                         setSelectedColor(col.hex);
+                        setIsSaved(false);
+                        setSaveError(null);
                         playSound("click");
                         hapticSelection();
                       }}
@@ -267,21 +305,23 @@ export default function PlayerCabinet({
               </div>
             </div>
 
-            {/* Grid of 13 Cyber-Skins */}
+            {/* Current chip catalog */}
             <div>
               <div className="text-[10px] text-white/70 uppercase tracking-wider mb-1.5">
-                Модель фишки (13 скинов)
+                Модель фишки (вариантов: {CYBER_SKINS.length})
               </div>
               <div className="grid grid-cols-3 gap-1.5 max-h-[140px] overflow-y-auto pr-1">
                 {CYBER_SKINS.map((skin) => {
-                  const isSelected =
-                    selectedChip.split("?")[0].toLowerCase() === skin.src.toLowerCase();
+                  const isSelected = normalizeChipImage(selectedChip) === skin.src;
                   return (
                     <button
                       key={skin.id}
+                      disabled={isSaving}
                       type="button"
                       onClick={() => {
                         setSelectedChip(skin.src);
+                        setIsSaved(false);
+                        setSaveError(null);
                         playSound("click");
                         hapticSelection();
                       }}
@@ -291,7 +331,7 @@ export default function PlayerCabinet({
                           : "border-white/10 hover:border-white/30 text-white/70 bg-white/5"
                       }`}
                     >
-                      <span className="text-base">{skin.icon}</span>
+                      <ChipImage src={skin.src} color={selectedColor} className="w-8 h-8" />
                       <span className="text-[8px] font-bold text-center leading-tight truncate w-full">
                         {skin.name}
                       </span>
@@ -304,15 +344,8 @@ export default function PlayerCabinet({
             {/* Save Button */}
             <button
               type="button"
-              onClick={() => {
-                if (onUpdateSkin) {
-                  onUpdateSkin(selectedChip, selectedColor);
-                  playSound("click");
-                  hapticNotification("success");
-                  setIsSaved(true);
-                  setTimeout(() => setIsSaved(false), 2000);
-                }
-              }}
+              onClick={() => void saveSkin()}
+              disabled={isSaving || !onUpdateSkin}
               className="w-full py-2 rounded-xl bg-gradient-to-r from-[#00ffaa] to-[#00b377] text-black font-black uppercase tracking-wider text-xs shadow-[0_0_15px_rgba(0,255,170,0.5)] active:scale-95 transition-all flex items-center justify-center gap-1.5"
             >
               {isSaved ? (
@@ -323,10 +356,15 @@ export default function PlayerCabinet({
               ) : (
                 <>
                   <Sparkles size={14} />
-                  Применить облик
+                  {isSaving ? "Сохраняю…" : "Применить облик"}
                 </>
               )}
             </button>
+            {saveError && (
+              <p role="alert" className="text-red-300 text-[10px]">
+                {saveError}
+              </p>
+            )}
           </div>
         )}
 

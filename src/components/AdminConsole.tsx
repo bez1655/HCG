@@ -1,3 +1,4 @@
+import { chipAssetUrl, CYBER_SKINS, normalizeChipImage } from "../game/skins";
 import ChipImage from "./ChipImage";
 import React, { useState, useEffect } from "react";
 import { GameState, Player } from "../types";
@@ -104,12 +105,11 @@ function TurnCountPicker({ value, onChange }: { value: number; onChange: (n: num
 const ADMIN_COLORS = ["#FF0055", "#FF5500", "#FFFF00", "#39FF14", "#00FFFF", "#FF00FF", "#ffffff"];
 // Фишки хранятся как SVG: PNG-версии были повреждены, а вектор ещё и
 // принимает цвет игрока.
-const CHIP_MODELS = Array.from({ length: 13 }, (_, i) => `/chips/chip_${i + 1}.svg?v=dm2`);
+const CHIP_MODELS = CYBER_SKINS.map((skin) => skin.src);
 
 export default function AdminConsole({
   gameState,
   socket,
-  onUpdatePlayer,
   onRegisterPlayer,
   onDeletePlayer,
   onResetGame,
@@ -280,7 +280,8 @@ export default function AdminConsole({
 
   const handleSavePlayer = (pId: string) => {
     const edit = playerEdits[pId];
-    if (!edit) {
+    const currentPlayer = gameState.players.find((player) => player.id === pId);
+    if (!edit || !currentPlayer) {
       setAdminNotice({ ok: false, text: "Нет данных строки." });
       return;
     }
@@ -290,42 +291,39 @@ export default function AdminConsole({
       return;
     }
     const token = localStorage.getItem("hapstore_token") || "";
-    setAdminNotice({ ok: true, text: "Сохраняю клетку..." });
+    setAdminNotice({ ok: true, text: "Сохраняю параметры игрока…" });
     void apiFetch("/api/admin/set-player-cell", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: token ? `Bearer ${token}` : "",
       },
-      body: JSON.stringify({ playerId: pId, cell, token }),
+      body: JSON.stringify({
+        playerId: pId,
+        cell,
+        ...(edit.name !== currentPlayer.name ? { name: edit.name } : {}),
+        ...(edit.color !== currentPlayer.color ? { color: edit.color } : {}),
+        ...(normalizeChipImage(edit.chipImage) !== normalizeChipImage(currentPlayer.chipImage)
+          ? { chipImage: edit.chipImage }
+          : {}),
+      }),
     })
       .then(async (r) => {
         const data = await r.json().catch(() => ({}));
         if (r.ok) {
           playSound("success");
-          setAdminNotice({ ok: true, text: `Фишка на клетке ${cell}.` });
-          setPlayerEdits((prev) => ({ ...prev, [pId]: { ...edit, cell, dirty: false } }));
+          setAdminNotice({ ok: true, text: `Параметры сохранены. Фишка на клетке ${cell}.` });
+          // Do not discard new input typed while the previous save was in flight.
+          setPlayerEdits((prev) =>
+            prev[pId] === edit ? { ...prev, [pId]: { ...edit, cell, dirty: false } } : prev
+          );
         } else {
           playSound("error");
           setAdminNotice({ ok: false, text: data.error || `Ошибка ${r.status}` });
-          onUpdatePlayer({
-            id: pId,
-            cell,
-            name: edit.name,
-            color: edit.color,
-            chipImage: edit.chipImage,
-          });
         }
       })
       .catch(() => {
-        setAdminNotice({ ok: false, text: "Нет связи с сервером." });
-        onUpdatePlayer({
-          id: pId,
-          cell,
-          name: edit.name,
-          color: edit.color,
-          chipImage: edit.chipImage,
-        });
+        setAdminNotice({ ok: false, text: "Нет связи с сервером. Запись не подтверждена." });
       });
   };
 
@@ -581,7 +579,7 @@ export default function AdminConsole({
                       title={`Фишка ${idx + 1}`}
                     >
                       <img
-                        src={chipPath}
+                        src={chipAssetUrl(chipPath)}
                         alt={`Chip ${idx + 1}`}
                         className="w-6 h-6 object-contain"
                       />
@@ -1052,7 +1050,10 @@ export default function AdminConsole({
                                 className="w-7 h-7 p-0.5 border border-white/20 rounded bg-black/60 [&>svg]:w-full [&>svg]:h-full"
                               />
                               <select
-                                value={edit.chipImage || p.chipImage || "/chips/chip_1.svg"}
+                                value={
+                                  normalizeChipImage(edit.chipImage || p.chipImage) ??
+                                  CHIP_MODELS[0]
+                                }
                                 onChange={(e) =>
                                   handlePlayerEditChange(p.id, "chipImage", e.target.value)
                                 }
